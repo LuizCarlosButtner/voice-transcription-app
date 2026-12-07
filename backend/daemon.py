@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
+import pyperclip
 from pynput import keyboard
 
 import config as modulo_config
@@ -43,7 +44,9 @@ class ServicoVoz:
         ao_mudar_status: Optional[Callable[[str, Optional[str]], None]] = None,
     ) -> None:
         self.ao_mudar_status = ao_mudar_status
+        self.ao_concluir_transcricao: Optional[Callable[[str, bool], None]] = None
         self._observadores_status: list[Callable[[str, Optional[str]], None]] = []
+        self._ultimo_texto_transcrito: str = ""
 
         self._id_registro_atual: Optional[str] = None
         self._caminho_audio_atual: Optional[Path] = None
@@ -92,6 +95,63 @@ class ServicoVoz:
         """Registra um observador adicional para receber mudanças de status do serviço."""
         if observador is not None and observador not in self._observadores_status:
             self._observadores_status.append(observador)
+
+    def obter_ultimo_texto_transcrito(self) -> str:
+        """Retorna o texto final da última transcrição concluída em memória."""
+        return self._ultimo_texto_transcrito
+
+    def copiar_ultimo_texto(self, texto_opcional: Optional[str] = None) -> bool:
+        """Copia o texto informado (ou a última transcrição) para a área de transferência."""
+        texto = (texto_opcional if texto_opcional is not None else self._ultimo_texto_transcrito).strip()
+        if not texto:
+            return False
+        try:
+            pyperclip.copy(texto)
+            return True
+        except Exception:
+            return False
+
+    def colar_texto_com_atraso(self, texto: str, atraso_segundos: float = 2.0) -> None:
+        """Aguarda `atraso_segundos` em segundo plano e insere o texto no cursor ativo."""
+        texto_limpo = (texto or "").strip()
+        if not texto_limpo:
+            return
+
+        def _executar_colagem() -> None:
+            if atraso_segundos > 0:
+                time.sleep(atraso_segundos)
+            try:
+                configuracoes = obter_configuracoes()
+                inserido = inseridor.inserir_texto(
+                    texto_limpo, metodo=configuracoes.metodo_insercao
+                )
+                if not inserido:
+                    pyperclip.copy(texto_limpo)
+                    self._definir_status("no_focus", "Texto copiado — dê Cmd+V")
+                else:
+                    self._definir_status("idle", "Colado no cursor ativo")
+            except Exception:
+                try:
+                    pyperclip.copy(texto_limpo)
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=_executar_colagem,
+            name="ColagemAtrasoBolhaThread",
+            daemon=True,
+        ).start()
+
+    def _notificar_conclusao_transcricao(
+        self, texto_final: str, inserido_confirmado: bool
+    ) -> None:
+        """Notifica a interface quando uma transcrição termina, informando se houve inserção confirmada."""
+        if self.ao_concluir_transcricao is None:
+            return
+        try:
+            self.ao_concluir_transcricao(texto_final, inserido_confirmado)
+        except Exception:
+            pass
 
     def _definir_status(self, status: str, detalhe: Optional[str] = None) -> None:
         """Notifica todos os observadores e o callback principal sobre mudança de status."""
@@ -299,6 +359,19 @@ class ServicoVoz:
             self._executar_parada()
             return True
 
+    def _ao_salvar_fatia_em_disco(
+        self, id_sessao: str, arquivos_fatias: list[Path]
+    ) -> None:
+        """Persiste as fatias já gravadas no banco SQLite enquanto a fala continua."""
+        if not id_sessao or not arquivos_fatias:
+            return
+        try:
+            gerenciador_historico.atualizar_fatias_sessao(
+                id_sessao, [str(p) for p in arquivos_fatias]
+            )
+        except Exception:
+            pass
+
     def _executar_inicio(self, modo_historico: str = "hibrido") -> None:
         configuracoes = obter_configuracoes()
 
@@ -327,6 +400,7 @@ class ServicoVoz:
             tom=configuracoes.tom,
         )
 
+        gravador.ao_salvar_fatia = self._ao_salvar_fatia_em_disco
         iniciou_ok, mensagem = gravador.iniciar(id_sessao=id_registro)
         if not iniciou_ok:
             self._esta_gravando = False
@@ -354,19 +428,32 @@ class ServicoVoz:
         self._esta_processando = True
         self._definir_status("processing", "Transcrevendo...")
 
-        info_gravacao = gravador.parar(caminho_destino=caminho_audio)
+        info_gravacao = gravador.parar(caminho_destino=caminho_audio, limpar_fatias=False)
         duracao_ms = int(info_gravacao.get("duration_ms", 0) or 0)
+        fatias_sessao = [
+            str(item) for item in (info_gravacao.get("chunks_paths") or []) if item
+        ]
 
         if not info_gravacao.get("ok"):
             self._esta_processando = False
             motivo = info_gravacao.get("reason", "Erro de captura")
-            gerenciador_historico.marcar_erro(id_registro, duracao_ms, motivo)
+            gerenciador_historico.marcar_erro(
+                id_registro,
+                duracao_ms,
+                motivo,
+                arquivos_fatias=fatias_sessao or None,
+            )
             self._definir_status("error", "Erro ao salvar áudio")
             return
 
         caminho_final_audio = Path(info_gravacao.get("path") or caminho_audio)
 
         if duracao_ms < 200 or info_gravacao.get("is_silent"):
+            for caminho_fatia in fatias_sessao:
+                try:
+                    Path(caminho_fatia).unlink(missing_ok=True)
+                except Exception:
+                    pass
             self._esta_processando = False
             gerenciador_historico.marcar_vazio(
                 id_registro, duracao_ms, caminho_audio=str(caminho_final_audio)
@@ -378,7 +465,10 @@ class ServicoVoz:
             try:
                 asyncio.run(
                     self._processar_fluxo_completo(
-                        id_registro, caminho_final_audio, duracao_ms
+                        id_registro,
+                        caminho_final_audio,
+                        duracao_ms,
+                        arquivos_fatias=fatias_sessao,
                     )
                 )
             finally:
@@ -387,13 +477,30 @@ class ServicoVoz:
         threading.Thread(target=_tarefa_segundo_plano, daemon=True).start()
 
     async def _processar_fluxo_completo(
-        self, id_registro: str, caminho_audio: Path, duracao_ms: int
+        self,
+        id_registro: str,
+        caminho_audio: Path,
+        duracao_ms: int,
+        arquivos_fatias: Optional[list[str]] = None,
     ) -> None:
         configuracoes = obter_configuracoes()
+        lista_fatias = [str(f) for f in (arquivos_fatias or []) if f]
         try:
-            resultado_stt = await transcritor.transcrever(
-                caminho_audio, idioma=configuracoes.idioma
-            )
+            fatias_validas = [
+                Path(f) for f in lista_fatias if Path(f).exists() and Path(f).stat().st_size > 0
+            ]
+            if fatias_validas and (
+                not caminho_audio.exists()
+                or caminho_audio.stat().st_size == 0
+                or duracao_ms > 110000
+            ):
+                resultado_stt = await transcritor.transcrever_fatias(
+                    fatias_validas, idioma=configuracoes.idioma
+                )
+            else:
+                resultado_stt = await transcritor.transcrever(
+                    caminho_audio, idioma=configuracoes.idioma
+                )
             if not resultado_stt.get("ok") or not resultado_stt.get("text"):
                 mensagem_erro = (
                     resultado_stt.get("error") or "Transcrição não retornou texto"
@@ -404,6 +511,7 @@ class ServicoVoz:
                     mensagem_erro,
                     provedor=resultado_stt.get("provider"),
                     caminho_audio=str(caminho_audio),
+                    arquivos_fatias=lista_fatias or None,
                 )
                 self._definir_status("error", mensagem_erro)
                 return
@@ -427,9 +535,11 @@ class ServicoVoz:
             )
             texto_final = resultado_reescrita.get("text", texto_bruto).strip()
             gramatica_aplicada = bool(resultado_reescrita.get("grammar_fixed", False))
+            self._ultimo_texto_transcrito = texto_final
 
             inserido = False
             possui_foco_estrito, _nome_app, _elemento_focado = encontrar_editavel_focado()
+            foco_confirmado = bool(possui_foco_estrito)
 
             if possui_foco_estrito:
                 inserido = inseridor.inserir_texto(
@@ -445,6 +555,7 @@ class ServicoVoz:
                         permitir_clique_fallback=configuracoes.clicar_para_focar_input,
                     )
                     if focou_ok:
+                        foco_confirmado = True
                         time.sleep(0.08)
                 inserido = inseridor.inserir_texto(
                     texto_final, metodo=configuracoes.metodo_insercao
@@ -468,6 +579,13 @@ class ServicoVoz:
                     provedor=provedor_usado,
                     caminho_audio=str(caminho_audio),
                 )
+                # Remove fatias temporárias apenas após envio bem-sucedido e consolidado existente
+                if caminho_audio.exists() and caminho_audio.stat().st_size > 0:
+                    for caminho_fatia in lista_fatias:
+                        try:
+                            Path(caminho_fatia).unlink(missing_ok=True)
+                        except Exception:
+                            pass
                 self._definir_status("idle", "Concluído e enviado")
             else:
                 gerenciador_historico.marcar_escrito_nao_enviado(
@@ -480,8 +598,13 @@ class ServicoVoz:
                     provedor=provedor_usado,
                     caminho_audio=str(caminho_audio),
                     motivo="Texto transcrito com sucesso, mas a inserção automática no cursor falhou (salvo para recuperação)",
+                    arquivos_fatias=lista_fatias or None,
                 )
                 self._definir_status("idle", "Transcrito (salvo na recuperação)")
+
+            self._notificar_conclusao_transcricao(
+                texto_final, bool(foco_confirmado and inserido)
+            )
 
         except Exception as erro:
             gerenciador_historico.marcar_erro(
@@ -489,6 +612,7 @@ class ServicoVoz:
                 duracao_ms,
                 f"Erro inesperado no fluxo de transcrição: {erro}",
                 caminho_audio=str(caminho_audio),
+                arquivos_fatias=lista_fatias or None,
             )
             self._definir_status("error", str(erro))
 
@@ -547,15 +671,16 @@ class ServicoVoz:
 
         if not texto_para_inserir:
             caminho_audio = Path(registro.get("audio_path") or "")
-            if not caminho_audio.exists() or caminho_audio.stat().st_size == 0:
+            tem_fatias = bool(registro.get("chunk_files_json"))
+            if not tem_fatias and (not caminho_audio.exists() or caminho_audio.stat().st_size == 0):
                 self._definir_status(
                     "error", "Arquivo de áudio não encontrado para recuperação"
                 )
                 return False
 
             self._definir_status("processing", "Transcrevendo áudio recuperado...")
-            resultado_stt = await transcritor.transcrever(
-                caminho_audio,
+            resultado_stt = await transcritor.transcrever_registro(
+                registro,
                 idioma=registro.get("language") or configuracoes.idioma,
             )
             if not resultado_stt.get("ok") or not resultado_stt.get("text"):
@@ -633,6 +758,7 @@ class ServicoVoz:
         Se já houver um listener vivo, reutiliza a mesma instância e retorna `True`.
         """
         gravador.ao_parar_automatico = self._tratar_parada_automatica
+        gravador.ao_salvar_fatia = self._ao_salvar_fatia_em_disco
 
         if laco_eventos is not None:
             self._laco_eventos = laco_eventos

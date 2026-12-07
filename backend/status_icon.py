@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 import AppKit
+import pyperclip
 import rumps
 from PyObjCTools import AppHelper
 
@@ -29,6 +30,7 @@ from autostart import (
 from config import DIRETORIO_BASE_APP, atualizar_configuracoes, obter_configuracoes
 from floating_overlay import overlay_flutuante
 from history import gerenciador_historico
+from inserter import inseridor
 from protocolo_inicializacao import protocolo_inicializacao
 
 ICONES_STATUS = {
@@ -58,6 +60,17 @@ MODOS_ACIONAMENTO = [
     ("hibrido", "Híbrido (Segurar ou Toque Rápido)"),
     ("segurar", "Segurar para Falar (Push-and-Hold)"),
     ("alternar", "Toque para Alternar (Liga/Desliga)"),
+]
+
+MODOS_BOLHA_RECUPERACAO = [
+    ("sempre", "Sempre exibir após falar (20s)"),
+    ("somente_falha", "Somente se falhar foco/inserção"),
+    ("desativada", "Desativada"),
+]
+
+ACOES_CLIQUE_BOLHA = [
+    ("copiar", "Ao clicar: Copiar texto (Cmd+V)"),
+    ("colar_com_atraso", "Ao clicar: Aguardar 2s e colar no cursor"),
 ]
 
 
@@ -102,12 +115,17 @@ class AplicativoBandejaVoz(rumps.App):
         self.menu.add(self.item_status)
         self.menu.add(rumps.separator)
 
-        # 2. Ação rápida de gravação manual
+        # 2. Ação rápida de gravação manual e cópia imediata
         self.item_gravar = rumps.MenuItem(
             "Gravar Agora (Clique)",
             callback=self.ao_clicar_gravar,
         )
         self.menu.add(self.item_gravar)
+        self.item_copiar_ultimo = rumps.MenuItem(
+            "📋 Copiar Última Transcrição (Cmd+V)",
+            callback=self.ao_copiar_ultima_transcricao,
+        )
+        self.menu.add(self.item_copiar_ultimo)
         self.menu.add(rumps.separator)
 
         # 3. Submenu Modo de Acionamento (3 opções exclusivas)
@@ -150,10 +168,38 @@ class AplicativoBandejaVoz(rumps.App):
         self.item_traduzir.state = 1 if configuracoes.traduzir_para_ingles else 0
         self.menu.add(self.item_traduzir)
 
-        # 6. Submenu de Recuperação de Áudios Pendentes
+        # 6. Submenu de Recuperação de Áudios Pendentes e Bolha Pós-Fala
         self.menu_recuperacao = rumps.MenuItem("🔄 Recuperação (Não Enviados)")
         self.menu.add(self.menu_recuperacao)
         self._atualizar_menu_recuperacao()
+
+        self.menu_bolha_recuperacao = rumps.MenuItem("🫧 Bolha Pós-Fala (20s)")
+        self._itens_modo_bolha: dict[str, rumps.MenuItem] = {}
+        self._itens_acao_bolha: dict[str, rumps.MenuItem] = {}
+        modo_bolha_ativo = configuracoes.modo_bolha_recuperacao or "sempre"
+        acao_bolha_ativa = configuracoes.acao_clique_bolha or "copiar"
+
+        for chave_modo, rotulo_modo in MODOS_BOLHA_RECUPERACAO:
+            item_bolha = rumps.MenuItem(
+                rotulo_modo,
+                callback=self._criar_retorno_modo_bolha(chave_modo),
+            )
+            item_bolha.state = 1 if chave_modo == modo_bolha_ativo else 0
+            self._itens_modo_bolha[chave_modo] = item_bolha
+            self.menu_bolha_recuperacao.add(item_bolha)
+
+        self.menu_bolha_recuperacao.add(rumps.separator)
+
+        for chave_acao, rotulo_acao in ACOES_CLIQUE_BOLHA:
+            item_acao = rumps.MenuItem(
+                rotulo_acao,
+                callback=self._criar_retorno_acao_bolha(chave_acao),
+            )
+            item_acao.state = 1 if chave_acao == acao_bolha_ativa else 0
+            self._itens_acao_bolha[chave_acao] = item_acao
+            self.menu_bolha_recuperacao.add(item_acao)
+
+        self.menu.add(self.menu_bolha_recuperacao)
         self.menu.add(rumps.separator)
 
         # 7. Submenu de Preferências
@@ -257,7 +303,9 @@ class AplicativoBandejaVoz(rumps.App):
             )
         )
 
-        # Inicia overlay nativo e thread de animação de status
+        # Conecta conclusão de transcrição para acionar a bolha de 20s e inicia overlay/animação
+        if self.servico_ref is not None:
+            self.servico_ref.ao_concluir_transcricao = self.ao_concluir_transcricao_servico
         overlay_flutuante.iniciar()
         self._thread_animacao = threading.Thread(
             target=self._laco_animacao,
@@ -295,6 +343,123 @@ class AplicativoBandejaVoz(rumps.App):
             )
 
         return _ao_selecionar
+
+    def _criar_retorno_modo_bolha(self, chave_modo: str):
+        """Gera callback para alternar quando a bolha circular pós-fala aparece."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"recovery_bubble_mode": chave_modo})
+            for codigo, item in self._itens_modo_bolha.items():
+                item.state = 1 if codigo == chave_modo else 0
+            if chave_modo == "desativada":
+                overlay_flutuante.ocultar_bolha_recuperacao(estourar=False)
+            rotulo = dict(MODOS_BOLHA_RECUPERACAO).get(chave_modo, chave_modo)
+            _notificar_usuario(
+                "Voice Transcription",
+                "Bolha Pós-Fala (20s)",
+                f"Modo: {rotulo}",
+            )
+
+        return _ao_selecionar
+
+    def _criar_retorno_acao_bolha(self, chave_acao: str):
+        """Gera callback para escolher entre cópia imediata ou colagem com atraso de 2s."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"recovery_bubble_click_action": chave_acao})
+            for codigo, item in self._itens_acao_bolha.items():
+                item.state = 1 if codigo == chave_acao else 0
+            rotulo = dict(ACOES_CLIQUE_BOLHA).get(chave_acao, chave_acao)
+            _notificar_usuario(
+                "Voice Transcription",
+                "Ação ao Clicar na Bolha",
+                rotulo,
+            )
+
+        return _ao_selecionar
+
+    def ao_copiar_ultima_transcricao(self, _remetente) -> None:
+        """Copia a última transcrição (memória ou histórico recente) para Cmd+V."""
+        texto = ""
+        if self.servico_ref is not None:
+            texto = self.servico_ref.obter_ultimo_texto_transcrito()
+        if not texto:
+            try:
+                recentes = gerenciador_historico.listar_registros(limite=5)
+                for reg in recentes:
+                    candidato = (reg.get("text_final") or reg.get("text_raw") or "").strip()
+                    if candidato:
+                        texto = candidato
+                        break
+            except Exception:
+                pass
+
+        if not texto:
+            _notificar_usuario(
+                "Voice Transcription",
+                "Nada para copiar",
+                "Ainda não há transcrição recente salva.",
+            )
+            return
+
+        pyperclip.copy(texto)
+        _notificar_usuario(
+            "Voice Transcription",
+            "Copiado! Só dar Cmd+V",
+            texto[:90] + ("..." if len(texto) > 90 else ""),
+        )
+
+    def _ao_clicar_bolha_recuperacao(self, texto: str) -> None:
+        """Executa a ação configurada quando o usuário clica na bolha circular."""
+        texto_limpo = (texto or "").strip()
+        if not texto_limpo:
+            return
+        configuracoes = obter_configuracoes()
+        acao = configuracoes.acao_clique_bolha or "copiar"
+
+        if acao == "colar_com_atraso":
+            _notificar_usuario(
+                "Voice Transcription",
+                "Colando em 2 segundos...",
+                "Clique no campo onde deseja inserir o texto.",
+            )
+            if self.servico_ref is not None:
+                self.servico_ref.colar_texto_com_atraso(texto_limpo, atraso_segundos=2.0)
+            else:
+                def _colar_fallback() -> None:
+                    time.sleep(2.0)
+                    if not inseridor.inserir_texto(texto_limpo, metodo=configuracoes.metodo_insercao):
+                        pyperclip.copy(texto_limpo)
+
+                threading.Thread(target=_colar_fallback, daemon=True).start()
+            return
+
+        pyperclip.copy(texto_limpo)
+        _notificar_usuario(
+            "Voice Transcription",
+            "Copiado! Só dar Cmd+V",
+            texto_limpo[:90] + ("..." if len(texto_limpo) > 90 else ""),
+        )
+
+    def ao_concluir_transcricao_servico(
+        self, texto_final: str, inserido_confirmado: bool
+    ) -> None:
+        """Exibe a bolha regressiva de 20s após a fala conforme a preferência configurada."""
+        texto_limpo = (texto_final or "").strip()
+        if not texto_limpo:
+            return
+        configuracoes = obter_configuracoes()
+        modo_bolha = configuracoes.modo_bolha_recuperacao or "sempre"
+        if modo_bolha == "desativada":
+            return
+        if modo_bolha == "somente_falha" and inserido_confirmado:
+            return
+
+        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 20))
+        overlay_flutuante.exibir_bolha_recuperacao(
+            texto=texto_limpo,
+            falha_foco=not inserido_confirmado,
+            duracao_segundos=duracao,
+            ao_clicar=self._ao_clicar_bolha_recuperacao,
+        )
 
     def ao_alternar_traducao(self, remetente) -> None:
         novo_estado = not bool(remetente.state)

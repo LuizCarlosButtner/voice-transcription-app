@@ -17,11 +17,14 @@ import Quartz
 from AppKit import (
     NSBackingStoreBuffered,
     NSColor,
+    NSEvent,
     NSGraphicsContext,
     NSMakeRect,
+    NSObject,
     NSPanel,
     NSScreen,
     NSView,
+    NSWorkspace,
 )
 from PyObjCTools import AppHelper
 
@@ -29,6 +32,10 @@ from recorder import gravador
 
 LARGURA_PADRAO_OVERLAY = 220.0
 ALTURA_PADRAO_OVERLAY = 220.0
+TAMANHO_PONTO_TOPO = 22.0
+TAMANHO_BOLHA_RECUPERACAO = 52.0
+DURACAO_PADRAO_BOLHA_SEGUNDOS = 20.0
+DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
 INTERVALO_QUADRO_SEGUNDOS = 1.0 / 50.0
@@ -61,26 +68,81 @@ def _normalizar_nivel_voz(nivel_bruto: float) -> float:
     return _limitar_intervalo(ganho_ajustado ** 0.72, 0.0, 1.0)
 
 
+def _obter_nivel_janela_maximo() -> int:
+    """Retorna o maior nível de janela do macOS para manter os painéis sempre à frente."""
+    nivel = int(AppKit.NSScreenSaverWindowLevel)
+    try:
+        nivel_max = int(Quartz.CGWindowLevelForKey(Quartz.kCGMaximumWindowLevelKey))
+        nivel = max(nivel, nivel_max)
+    except Exception:
+        pass
+    try:
+        nivel_escudo = int(Quartz.CGShieldingWindowLevel())
+        nivel = max(nivel, nivel_escudo)
+    except Exception:
+        pass
+    return nivel
+
+
+def _obter_tela_ativa():
+    """Retorna a NSScreen que contém o ponteiro do mouse ou a tela principal como contingência."""
+    telas = NSScreen.screens() or []
+    try:
+        posicao_mouse = NSEvent.mouseLocation()
+        for tela in telas:
+            quadro = tela.frame()
+            dentro_x = quadro.origin.x <= posicao_mouse.x <= (quadro.origin.x + quadro.size.width)
+            dentro_y = quadro.origin.y <= posicao_mouse.y <= (quadro.origin.y + quadro.size.height)
+            if dentro_x and dentro_y:
+                return tela
+    except Exception:
+        pass
+    tela_principal = NSScreen.mainScreen()
+    if tela_principal is not None:
+        return tela_principal
+    return telas[0] if telas else None
+
+
 def _obter_quadro_alvo(
     largura: float = LARGURA_PADRAO_OVERLAY,
     altura: float = ALTURA_PADRAO_OVERLAY,
 ):
     """
-    Calcula o retângulo de 220x220 px centralizado horizontalmente na tela principal,
+    Calcula o retângulo de 220x220 px centralizado horizontalmente na tela ativa,
     posicionado a aproximadamente 5.5% da altura a partir da base da tela.
     """
-    tela_principal = NSScreen.mainScreen()
-    if tela_principal is None:
-        telas = NSScreen.screens()
-        tela_principal = telas[0] if telas else None
-
-    if tela_principal is None:
+    tela_ativa = _obter_tela_ativa()
+    if tela_ativa is None:
         return NSMakeRect(500.0, 60.0, largura, altura)
 
-    quadro_tela = tela_principal.frame()
+    quadro_tela = tela_ativa.frame()
     posicao_x = quadro_tela.origin.x + (quadro_tela.size.width - largura) / 2.0
     posicao_y = quadro_tela.origin.y + (quadro_tela.size.height * PROPORCAO_ALTURA_BASE_TELA)
     return NSMakeRect(posicao_x, posicao_y, largura, altura)
+
+
+def _obter_quadro_ponto_topo(tamanho: float = TAMANHO_PONTO_TOPO):
+    """Calcula a posição discreta no canto superior direito visível (útil com barra oculta)."""
+    tela_ativa = _obter_tela_ativa()
+    if tela_ativa is None:
+        return NSMakeRect(1200.0, 800.0, tamanho, tamanho)
+
+    quadro_tela = tela_ativa.frame()
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - tamanho - 16.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 10.0
+    return NSMakeRect(posicao_x, posicao_y, tamanho, tamanho)
+
+
+def _obter_quadro_bolha_recuperacao(tamanho: float = TAMANHO_BOLHA_RECUPERACAO):
+    """Calcula o retângulo discreto no canto superior direito seguro para a bolha de 20s."""
+    tela_ativa = _obter_tela_ativa()
+    if tela_ativa is None:
+        return NSMakeRect(1180.0, 770.0, tamanho, tamanho)
+
+    quadro_tela = tela_ativa.frame()
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - tamanho - 14.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 34.0
+    return NSMakeRect(posicao_x, posicao_y, tamanho, tamanho)
 
 
 class VisaoOverlayBrilhoDifuso(NSView):
@@ -206,6 +268,146 @@ class VisaoOverlayBrilhoDifuso(NSView):
             0,
         )
 
+    def _adicionar_retangulo_arredondado(
+        self,
+        contexto_cg,
+        pos_x: float,
+        pos_y: float,
+        largura: float,
+        altura: float,
+        raio: float,
+    ) -> None:
+        """Constrói caminho CoreGraphics de retângulo com cantos arredondados perfeitos."""
+        raio_lim = min(raio, largura * 0.5, altura * 0.5)
+        caminho = Quartz.CGPathCreateWithRoundedRect(
+            Quartz.CGRectMake(pos_x, pos_y, largura, altura),
+            raio_lim,
+            raio_lim,
+            None,
+        )
+        Quartz.CGContextAddPath(contexto_cg, caminho)
+
+    def _desenhar_capsula_base(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> tuple[float, float, float, float]:
+        """Desenha cápsula flutuante estilo SuperWhisper dentro de 220x220 sem tocar bordas."""
+        largura_cap = 166.0 * fator_escala
+        altura_cap = 46.0 * fator_escala
+        pos_x = centro_x - (largura_cap * 0.5)
+        pos_y = centro_y - (altura_cap * 0.5)
+        raio_cap = altura_cap * 0.5
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        # Sombra sutil centralizada dentro da área (longe das bordas 0 e 219)
+        cor_sombra = Quartz.CGColorCreate(
+            self._espaco_cor,
+            (0.0, 0.0, 0.0, 0.32 * opacidade_escala),
+        )
+        Quartz.CGContextSetShadowWithColor(
+            contexto_cg, Quartz.CGSizeMake(0.0, -3.0), 8.0, cor_sombra
+        )
+        self._adicionar_retangulo_arredondado(
+            contexto_cg, pos_x, pos_y, largura_cap, altura_cap, raio_cap
+        )
+        Quartz.CGContextSetRGBFillColor(
+            contexto_cg, 17.0 / 255.0, 19.0 / 255.0, 24.0 / 255.0, 0.90 * opacidade_escala
+        )
+        Quartz.CGContextFillPath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+        # Borda especular translúcida estilo vidro escuro macOS
+        Quartz.CGContextSaveGState(contexto_cg)
+        self._adicionar_retangulo_arredondado(
+            contexto_cg, pos_x + 0.5, pos_y + 0.5, largura_cap - 1.0, altura_cap - 1.0, raio_cap
+        )
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.15)
+        Quartz.CGContextSetRGBStrokeColor(
+            contexto_cg, 1.0, 1.0, 1.0, 0.18 * opacidade_escala
+        )
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+        return pos_x, pos_y, largura_cap, altura_cap
+
+    def _desenhar_barras_onda_superwhisper(
+        self,
+        contexto_cg,
+        inicio_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        modo: str,
+        opacidade_escala: float = 1.0,
+    ) -> None:
+        """Renderiza 11 barras verticais fluidas estilo SuperWhisper reativas à voz."""
+        total_barras = 11
+        largura_barra = 3.2
+        espacamento = 4.2
+        altura_max = 23.0
+        altura_min = 4.5
+
+        for idx in range(total_barras):
+            distancia_centro = abs(idx - (total_barras - 1) * 0.5) / ((total_barras - 1) * 0.5)
+            envelope_simetrico = max(0.32, 1.0 - (distancia_centro ** 1.45) * 0.55)
+
+            if modo == "listening":
+                onda = 0.5 + 0.5 * math.sin(tempo_decorrido * 7.8 - idx * 0.72)
+                onda_sec = 0.5 + 0.5 * math.cos(tempo_decorrido * 4.9 + idx * 0.95)
+                energia = _limitar_intervalo(
+                    (0.14 + nivel_voz * 0.86) * (0.45 + 0.35 * onda + 0.20 * onda_sec) * envelope_simetrico,
+                    0.06,
+                    1.0,
+                )
+                r, g, b = (255.0 / 255.0, (244.0 - nivel_voz * 100.0) / 255.0, (244.0 - nivel_voz * 120.0) / 255.0)
+            else:
+                onda_proc = 0.5 + 0.5 * math.sin(tempo_decorrido * 6.2 - idx * 0.65)
+                energia = _limitar_intervalo((0.20 + 0.55 * onda_proc) * envelope_simetrico, 0.10, 0.88)
+                r, g, b = (253.0 / 255.0, 211.0 / 255.0, 128.0 / 255.0)
+
+            alt = altura_min + (altura_max - altura_min) * energia
+            bx = inicio_x + idx * (largura_barra + espacamento)
+            by = centro_y - (alt * 0.5)
+            Quartz.CGContextSetRGBFillColor(
+                contexto_cg, r, g, b, (0.72 + 0.26 * energia) * opacidade_escala
+            )
+            self._adicionar_retangulo_arredondado(
+                contexto_cg, bx, by, largura_barra, alt, largura_barra * 0.5
+            )
+            Quartz.CGContextFillPath(contexto_cg)
+
+    def _desenhar_icone_microfone(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        opacidade_escala: float = 1.0,
+    ) -> None:
+        """Desenha microfone minimalista ao lado do LED vermelho pulsante."""
+        Quartz.CGContextSaveGState(contexto_cg)
+        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.88 * opacidade_escala)
+        Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.88 * opacidade_escala)
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.35)
+        Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+        # Corpo do microfone
+        self._adicionar_retangulo_arredondado(
+            contexto_cg, centro_x - 2.4, centro_y - 1.2, 4.8, 8.2, 2.4
+        )
+        Quartz.CGContextFillPath(contexto_cg)
+        # Arco inferior + haste
+        Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y + 1.4, 4.7, math.pi, 0.0, 1)
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextMoveToPoint(contexto_cg, centro_x, centro_y - 3.3)
+        Quartz.CGContextAddLineToPoint(contexto_cg, centro_x, centro_y - 6.0)
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 2.6, centro_y - 6.0)
+        Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 2.6, centro_y - 6.0)
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
     def _desenhar_modo_ouvindo(
         self,
         contexto_cg,
@@ -214,74 +416,37 @@ class VisaoOverlayBrilhoDifuso(NSView):
         tempo_decorrido: float,
         nivel_voz: float,
     ) -> None:
-        """Desenha o brilho vermelho carmesim/rubi difuso reativo à voz."""
-        respiracao_suave = 0.5 + 0.5 * math.sin(tempo_decorrido * 2.2)
-
-        # 1. Halo externo amplo e difuso (~48px em silêncio até ~102px nos picos de voz)
-        raio_halo_externo = min(
-            102.0,
-            48.0 + (respiracao_suave * 4.5) + (nivel_voz * 49.5),
+        """Desenha cápsula SuperWhisper com LED vermelho pulsante, microfone e barras de voz."""
+        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
+            contexto_cg, centro_x, centro_y, opacidade_escala=1.0
         )
-        opacidade_centro_halo = 0.30 + (respiracao_suave * 0.06) + (nivel_voz * 0.36)
-        opacidade_meio_halo = 0.15 + (respiracao_suave * 0.03) + (nivel_voz * 0.22)
-
+        pulso = 0.5 + 0.5 * math.sin(tempo_decorrido * 3.8)
+        cx_led = pos_x + 20.0
         self._desenhar_gradiente_radial(
             contexto_cg,
-            centro_x,
+            cx_led,
             centro_y,
             0.0,
-            raio_halo_externo,
+            11.0 + nivel_voz * 5.0,
             [
-                (0.00, 239.0, 68.0, 68.0, opacidade_centro_halo),
-                (0.42, 220.0, 38.0, 38.0, opacidade_meio_halo),
-                (0.76, 165.0, 28.0, 28.0, opacidade_meio_halo * 0.34),
-                (1.00, 127.0, 29.0, 29.0, 0.0),
+                (0.0, 239.0, 68.0, 68.0, 0.48 + 0.25 * pulso),
+                (0.55, 220.0, 38.0, 38.0, 0.16),
+                (1.0, 220.0, 38.0, 38.0, 0.0),
             ],
         )
+        Quartz.CGContextSetRGBFillColor(contexto_cg, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.96)
+        Quartz.CGContextAddArc(contexto_cg, cx_led, centro_y, 4.8 + nivel_voz * 0.9, 0.0, 2.0 * math.pi, 0)
+        Quartz.CGContextFillPath(contexto_cg)
 
-        # 2. Duas ondas de névoa acústica concêntricas ultra-suaves moduladas pela voz
-        velocidade_nevoa = 0.58 + (nivel_voz * 0.35)
-        for indice_onda in range(2):
-            fase_onda = (tempo_decorrido * velocidade_nevoa + indice_onda * 0.5) % 1.0
-            decaimento_onda = (1.0 - fase_onda) ** 1.65
-            opacidade_pico_nevoa = decaimento_onda * (0.075 + nivel_voz * 0.19)
-
-            alcance_onda = min(
-                104.0,
-                34.0 + fase_onda * (42.0 + nivel_voz * 26.0),
-            )
-            inicio_onda = max(0.0, alcance_onda * 0.24)
-
-            self._desenhar_gradiente_radial(
-                contexto_cg,
-                centro_x,
-                centro_y,
-                inicio_onda,
-                alcance_onda,
-                [
-                    (0.00, 248.0, 113.0, 113.0, 0.0),
-                    (0.45, 239.0, 68.0, 68.0, opacidade_pico_nevoa),
-                    (0.78, 185.0, 28.0, 28.0, opacidade_pico_nevoa * 0.38),
-                    (1.00, 127.0, 29.0, 29.0, 0.0),
-                ],
-            )
-
-        # 3. Núcleo luminoso interno rubi-coral quente difuso
-        raio_nucleo = 19.0 + (respiracao_suave * 2.2) + (nivel_voz * 21.0)
-        opacidade_coral = 0.42 + (respiracao_suave * 0.05) + (nivel_voz * 0.44)
-        opacidade_rubi_interno = 0.22 + (nivel_voz * 0.25)
-
-        self._desenhar_gradiente_radial(
+        self._desenhar_icone_microfone(contexto_cg, pos_x + 39.0, centro_y, opacidade_escala=1.0)
+        self._desenhar_barras_onda_superwhisper(
             contexto_cg,
-            centro_x,
-            centro_y,
-            0.0,
-            raio_nucleo,
-            [
-                (0.00, 255.0, 160.0, 155.0, opacidade_coral),
-                (0.46, 239.0, 68.0, 68.0, opacidade_rubi_interno),
-                (1.00, 220.0, 38.0, 38.0, 0.0),
-            ],
+            inicio_x=pos_x + 56.0,
+            centro_y=centro_y,
+            tempo_decorrido=tempo_decorrido,
+            nivel_voz=nivel_voz,
+            modo="listening",
+            opacidade_escala=1.0,
         )
 
     def _desenhar_modo_processando(
@@ -291,58 +456,36 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         tempo_decorrido: float,
     ) -> None:
-        """Desenha halo difuso âmbar/rubi suave acompanhado de arco fino minimalista."""
-        pulsacao = 0.5 + 0.5 * math.sin(tempo_decorrido * 3.1)
-        raio_halo = 56.0 + pulsacao * 5.0
-
-        self._desenhar_gradiente_radial(
-            contexto_cg,
-            centro_x,
-            centro_y,
-            0.0,
-            raio_halo,
-            [
-                (0.00, 245.0, 158.0, 11.0, 0.34 + pulsacao * 0.05),
-                (0.45, 225.0, 62.0, 45.0, 0.17 + pulsacao * 0.03),
-                (0.80, 153.0, 27.0, 27.0, 0.05),
-                (1.00, 127.0, 29.0, 29.0, 0.0),
-            ],
+        """Desenha cápsula SuperWhisper âmbar com spinner giratório e barras em processamento."""
+        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
+            contexto_cg, centro_x, centro_y, opacidade_escala=1.0
         )
-
-        raio_nucleo = 21.0 + pulsacao * 2.0
-        self._desenhar_gradiente_radial(
-            contexto_cg,
-            centro_x,
-            centro_y,
-            0.0,
-            raio_nucleo,
-            [
-                (0.00, 254.0, 215.0, 155.0, 0.48),
-                (0.52, 245.0, 130.0, 50.0, 0.21),
-                (1.00, 239.0, 68.0, 68.0, 0.0),
-            ],
-        )
-
-        # Arco fino minimalista anti-aliased girando ao redor do centro luminoso
-        angulo_inicial = -(tempo_decorrido * 3.4) % (2.0 * math.pi)
-        angulo_final = angulo_inicial - (math.pi * 0.68)
-        raio_arco = 25.5
+        cx_spin = pos_x + 24.0
+        angulo_inicial = -(tempo_decorrido * 4.4) % (2.0 * math.pi)
+        angulo_final = angulo_inicial - (math.pi * 0.85)
+        raio_arco = 7.5
 
         Quartz.CGContextSaveGState(contexto_cg)
         Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
-
-        # Trilha sutil de fundo
-        Quartz.CGContextSetLineWidth(contexto_cg, 1.4)
-        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 245.0 / 255.0, 158.0 / 255.0, 90.0 / 255.0, 0.14)
-        Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, raio_arco, 0.0, 2.0 * math.pi, 0)
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.8)
+        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0, 0.24)
+        Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, raio_arco, 0.0, 2.0 * math.pi, 0)
         Quartz.CGContextStrokePath(contexto_cg)
 
-        # Arco principal luminoso
-        Quartz.CGContextSetLineWidth(contexto_cg, 1.85)
-        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 254.0 / 255.0, 215.0 / 255.0, 165.0 / 255.0, 0.78)
-        Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, raio_arco, angulo_inicial, angulo_final, 1)
+        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.95)
+        Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, raio_arco, angulo_inicial, angulo_final, 1)
         Quartz.CGContextStrokePath(contexto_cg)
         Quartz.CGContextRestoreGState(contexto_cg)
+
+        self._desenhar_barras_onda_superwhisper(
+            contexto_cg,
+            inicio_x=pos_x + 56.0,
+            centro_y=centro_y,
+            tempo_decorrido=tempo_decorrido,
+            nivel_voz=0.35,
+            modo="processing",
+            opacidade_escala=1.0,
+        )
 
     def _desenhar_modo_esvaindo(
         self,
@@ -351,43 +494,27 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         progresso: float,
     ) -> None:
-        """Dissolução elegante em 0.35s com contração suave e decaimento exponencial."""
+        """Dissolução elegante em 0.35s com contração suave da cápsula até desaparecer."""
         progresso_seguro = _limitar_intervalo(progresso, 0.0, 1.0)
-        fator_exponencial = math.exp(-4.0 * progresso_seguro) * (1.0 - progresso_seguro)
-        fator_contracao = 1.0 - (0.38 * (progresso_seguro ** 1.25))
-
-        raio_base = (52.0 + self._nivel_congelado * 28.0) * fator_contracao
-        raio_nucleo = (20.0 + self._nivel_congelado * 12.0) * fator_contracao
-
-        if self._modo_anterior_ativo == "processing":
-            cor_primaria = (245.0, 140.0, 45.0)
-        else:
-            cor_primaria = (239.0, 68.0, 68.0)
-
-        self._desenhar_gradiente_radial(
+        fator_exponencial = math.exp(-3.6 * progresso_seguro) * (1.0 - progresso_seguro)
+        if fator_exponencial <= 0.01:
+            return
+        fator_contracao = 1.0 - (0.14 * (progresso_seguro ** 1.15))
+        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
             contexto_cg,
             centro_x,
             centro_y,
-            0.0,
-            raio_base,
-            [
-                (0.00, cor_primaria[0], cor_primaria[1], cor_primaria[2], 0.34 * fator_exponencial),
-                (0.48, 220.0, 38.0, 38.0, 0.16 * fator_exponencial),
-                (1.00, 127.0, 29.0, 29.0, 0.0),
-            ],
+            opacidade_escala=fator_exponencial,
+            fator_escala=fator_contracao,
         )
-
-        self._desenhar_gradiente_radial(
+        self._desenhar_barras_onda_superwhisper(
             contexto_cg,
-            centro_x,
-            centro_y,
-            0.0,
-            raio_nucleo,
-            [
-                (0.00, 255.0, 160.0, 155.0, 0.40 * fator_exponencial),
-                (0.55, 239.0, 68.0, 68.0, 0.18 * fator_exponencial),
-                (1.00, 220.0, 38.0, 38.0, 0.0),
-            ],
+            inicio_x=pos_x + 56.0 * fator_contracao,
+            centro_y=centro_y,
+            tempo_decorrido=0.0,
+            nivel_voz=self._nivel_congelado,
+            modo=self._modo_anterior_ativo,
+            opacidade_escala=fator_exponencial,
         )
 
     def drawRect_(self, retangulo_sujo):
@@ -440,26 +567,492 @@ class VisaoOverlayBrilhoDifuso(NSView):
         Quartz.CGContextRestoreGState(contexto_cg)
 
 
+class VisaoPontoStatusTopo(NSView):
+    """Indicador compacto persistente no canto superior direito (mesmo com barra oculta)."""
+
+    def initWithFrame_(self, quadro):
+        self = objc.super(VisaoPontoStatusTopo, self).initWithFrame_(quadro)
+        if self is None:
+            return None
+        self._modo_visual = "idle"
+        self._instante_referencia = time.monotonic()
+        return self
+
+    def isOpaque(self):
+        return False
+
+    def definir_modo(self, modo: str) -> None:
+        self._modo_visual = modo
+        self.setNeedsDisplay_(True)
+
+    def drawRect_(self, _retangulo_sujo):
+        contexto_atual = NSGraphicsContext.currentContext()
+        if contexto_atual is None:
+            return
+        contexto_cg = contexto_atual.CGContext()
+        limites = self.bounds()
+        Quartz.CGContextClearRect(contexto_cg, limites)
+        if self._modo_visual == "listening":
+            pulsacao = 0.5 + 0.5 * math.sin((time.monotonic() - self._instante_referencia) * 4.2)
+            cor_base = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
+            alfa_halo = 0.28 + 0.14 * pulsacao
+            alfa_nucleo = 0.95
+        elif self._modo_visual == "processing":
+            pulsacao = 0.5 + 0.5 * math.sin((time.monotonic() - self._instante_referencia) * 4.2)
+            cor_base = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0)
+            alfa_halo = 0.28 + 0.14 * pulsacao
+            alfa_nucleo = 0.95
+        else:
+            pulsacao = 0.0
+            cor_base = (34.0 / 255.0, 197.0 / 255.0, 94.0 / 255.0)
+            alfa_halo = 0.22
+            alfa_nucleo = 0.88
+
+        largura = float(limites.size.width)
+        altura = float(limites.size.height)
+        centro_x = largura * 0.5
+        centro_y = altura * 0.5
+        raio_halo = min(largura, altura) * (0.34 + 0.08 * pulsacao)
+        raio_nucleo = min(largura, altura) * 0.24
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
+        Quartz.CGContextSetRGBFillColor(contexto_cg, cor_base[0], cor_base[1], cor_base[2], alfa_halo)
+        Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, raio_halo, 0.0, 2.0 * math.pi, 0)
+        Quartz.CGContextFillPath(contexto_cg)
+
+        Quartz.CGContextSetRGBFillColor(contexto_cg, cor_base[0], cor_base[1], cor_base[2], alfa_nucleo)
+        Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, raio_nucleo, 0.0, 2.0 * math.pi, 0)
+        Quartz.CGContextFillPath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+
+class VisaoBolhaRecuperacao(NSView):
+    """
+    Bolha circular interativa com contagem regressiva tipo pizza (360° -> 0°)
+    durante 20 segundos após cada transcrição e efeito de estouro tipo balão.
+    """
+
+    def initWithFrame_(self, quadro):
+        self = objc.super(VisaoBolhaRecuperacao, self).initWithFrame_(quadro)
+        if self is None:
+            return None
+        self._ativo = False
+        self._estourando = False
+        self._falha_foco = False
+        self._texto_recuperavel = ""
+        self._duracao_segundos = DURACAO_PADRAO_BOLHA_SEGUNDOS
+        self._instante_inicio = 0.0
+        self._instante_estouro = 0.0
+        self._ao_clicar = None
+        return self
+
+    def isOpaque(self):
+        return False
+
+    def acceptsFirstMouse_(self, _evento):
+        """Permite clique único direto sem ativar o aplicativo nem roubar foco do campo."""
+        return True
+
+    def mouseDown_(self, _evento):
+        if not self._ativo or self._estourando:
+            return
+        texto = self._texto_recuperavel
+        retorno = self._ao_clicar
+        self.iniciar_estouro()
+        if retorno is not None:
+            threading.Thread(
+                target=self._executar_retorno_clique,
+                args=(retorno, texto),
+                name="CliqueBolhaRecuperacaoThread",
+                daemon=True,
+            ).start()
+
+    @objc.python_method
+    def _executar_retorno_clique(self, retorno, texto: str) -> None:
+        try:
+            retorno(texto)
+        except Exception as erro:
+            print(f"[OVERLAY] Aviso ao executar ação da bolha pós-fala: {erro}")
+
+    @objc.python_method
+    def exibir(
+        self,
+        texto: str,
+        falha_foco: bool = False,
+        duracao_segundos: float = DURACAO_PADRAO_BOLHA_SEGUNDOS,
+        ao_clicar=None,
+    ) -> None:
+        """Ativa a contagem circular em formato de fatia de pizza regressiva."""
+        self._texto_recuperavel = texto or ""
+        self._falha_foco = bool(falha_foco)
+        self._duracao_segundos = max(1.0, float(duracao_segundos or DURACAO_PADRAO_BOLHA_SEGUNDOS))
+        self._ao_clicar = ao_clicar
+        self._instante_inicio = time.monotonic()
+        self._instante_estouro = 0.0
+        self._estourando = False
+        self._ativo = True
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def iniciar_estouro(self) -> None:
+        """Dispara a animação rápida de estouro estilo balão com gotículas radiais."""
+        if not self._ativo or self._estourando:
+            return
+        self._estourando = True
+        self._instante_estouro = time.monotonic()
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def ocultar_imediato(self) -> None:
+        """Oculta a bolha imediatamente sem animação."""
+        self._ativo = False
+        self._estourando = False
+        self._texto_recuperavel = ""
+        self._ao_clicar = None
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def atualizar_animacao(self) -> bool:
+        """Atualiza um quadro da contagem ou do estouro; retorna False quando encerrar."""
+        if not self._ativo and not self._estourando:
+            return False
+
+        agora = time.monotonic()
+        if self._estourando:
+            decorrido_estouro = agora - self._instante_estouro
+            if decorrido_estouro >= DURACAO_ESTOURAR_BOLHA_SEGUNDOS:
+                self._ativo = False
+                self._estourando = False
+                self._texto_recuperavel = ""
+                self._ao_clicar = None
+                self.setNeedsDisplay_(True)
+                return False
+            self.setNeedsDisplay_(True)
+            return True
+
+        decorrido = agora - self._instante_inicio
+        if decorrido >= self._duracao_segundos:
+            self.iniciar_estouro()
+            return True
+
+        self.setNeedsDisplay_(True)
+        return True
+
+    @objc.python_method
+    def _desenhar_icone_prancheta(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        opacidade_escala: float = 1.0,
+    ) -> None:
+        """Desenha símbolo minimalista de cópia rápida no centro do círculo."""
+        Quartz.CGContextSaveGState(contexto_cg)
+        Quartz.CGContextSetRGBStrokeColor(
+            contexto_cg, 1.0, 1.0, 1.0, 0.92 * opacidade_escala
+        )
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.2)
+        Quartz.CGContextSetLineJoin(contexto_cg, Quartz.kCGLineJoinRound)
+        Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+
+        # Cartão traseiro e frontal
+        caminho_frente = Quartz.CGPathCreateWithRoundedRect(
+            Quartz.CGRectMake(centro_x - 3.6, centro_y - 4.4, 6.8, 8.2),
+            1.4,
+            1.4,
+            None,
+        )
+        Quartz.CGContextAddPath(contexto_cg, caminho_frente)
+        Quartz.CGContextStrokePath(contexto_cg)
+
+        # Presilha superior da prancheta
+        Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 1.6, centro_y + 4.3)
+        Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 1.4, centro_y + 4.3)
+        Quartz.CGContextStrokePath(contexto_cg)
+
+        # Duas linhas internas sugerindo texto copiado
+        Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 1.8, centro_y + 0.5)
+        Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 1.5, centro_y + 0.5)
+        Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 1.8, centro_y - 1.8)
+        Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 1.1, centro_y - 1.8)
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    def drawRect_(self, _retangulo_sujo):
+        contexto_atual = NSGraphicsContext.currentContext()
+        if contexto_atual is None:
+            return
+        contexto_cg = contexto_atual.CGContext()
+        limites = self.bounds()
+        Quartz.CGContextClearRect(contexto_cg, limites)
+
+        if not self._ativo and not self._estourando:
+            return
+
+        largura = float(limites.size.width)
+        altura = float(limites.size.height)
+        centro_x = largura * 0.5
+        centro_y = altura * 0.5
+        raio_disco = min(largura, altura) * 0.295  # ~15.3px em 52x52 (borda livre)
+        agora = time.monotonic()
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
+        Quartz.CGContextSetShouldAntialias(contexto_cg, True)
+
+        if self._falha_foco:
+            cor_fatia = (249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0, 0.80)
+            cor_base = (38.0 / 255.0, 20.0 / 255.0, 14.0 / 255.0, 0.72)
+            cor_borda = (253.0 / 255.0, 186.0 / 255.0, 116.0 / 255.0, 0.82)
+            cor_gota = (251.0 / 255.0, 146.0 / 255.0, 60.0 / 255.0)
+        else:
+            cor_fatia = (52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0, 0.58)
+            cor_base = (17.0 / 255.0, 22.0 / 255.0, 28.0 / 255.0, 0.56)
+            cor_borda = (1.0, 1.0, 1.0, 0.44)
+            cor_gota = (110.0 / 255.0, 231.0 / 255.0, 183.0 / 255.0)
+
+        if self._estourando:
+            progresso = _limitar_intervalo(
+                (agora - self._instante_estouro) / DURACAO_ESTOURAR_BOLHA_SEGUNDOS,
+                0.0,
+                1.0,
+            )
+            opacidade_estouro = max(0.0, 1.0 - (progresso ** 1.2))
+            if progresso < 0.48:
+                raio_onda = min(
+                    min(largura, altura) * 0.40,
+                    raio_disco * (1.0 + 0.30 * progresso),
+                )
+                Quartz.CGContextSetLineWidth(contexto_cg, 1.6 * (1.0 - progresso))
+                Quartz.CGContextSetRGBStrokeColor(
+                    contexto_cg,
+                    cor_gota[0],
+                    cor_gota[1],
+                    cor_gota[2],
+                    0.75 * opacidade_estouro,
+                )
+                Quartz.CGContextAddArc(
+                    contexto_cg, centro_x, centro_y, raio_onda, 0.0, 2.0 * math.pi, 0
+                )
+                Quartz.CGContextStrokePath(contexto_cg)
+
+            total_gotas = 8
+            raio_max_gota = (min(largura, altura) * 0.5) - 3.2
+            distancia_gota = min(
+                raio_max_gota,
+                raio_disco * (0.55 + 0.82 * progresso),
+            )
+            raio_gota = max(0.7, 2.3 * (1.0 - 0.65 * progresso))
+            for idx in range(total_gotas):
+                angulo = (2.0 * math.pi * idx) / total_gotas + 0.2
+                gx = centro_x + math.cos(angulo) * distancia_gota
+                gy = centro_y + math.sin(angulo) * distancia_gota
+                Quartz.CGContextSetRGBFillColor(
+                    contexto_cg,
+                    cor_gota[0],
+                    cor_gota[1],
+                    cor_gota[2],
+                    0.92 * opacidade_estouro,
+                )
+                Quartz.CGContextAddArc(
+                    contexto_cg, gx, gy, raio_gota, 0.0, 2.0 * math.pi, 0
+                )
+                Quartz.CGContextFillPath(contexto_cg)
+
+            Quartz.CGContextRestoreGState(contexto_cg)
+            return
+
+        # Base circular translúcida fosca
+        Quartz.CGContextSetRGBFillColor(contexto_cg, *cor_base)
+        Quartz.CGContextAddArc(
+            contexto_cg, centro_x, centro_y, raio_disco, 0.0, 2.0 * math.pi, 0
+        )
+        Quartz.CGContextFillPath(contexto_cg)
+
+        # Fatia de pizza regressiva no sentido horário (360° -> 0° em 20s)
+        fracao_restante = _limitar_intervalo(
+            1.0 - ((agora - self._instante_inicio) / self._duracao_segundos),
+            0.0,
+            1.0,
+        )
+        if fracao_restante > 0.005:
+            Quartz.CGContextSetRGBFillColor(contexto_cg, *cor_fatia)
+            if fracao_restante >= 0.995:
+                Quartz.CGContextAddArc(
+                    contexto_cg, centro_x, centro_y, raio_disco - 0.8, 0.0, 2.0 * math.pi, 0
+                )
+                Quartz.CGContextFillPath(contexto_cg)
+            else:
+                angulo_topo = math.pi * 0.5
+                angulo_inicial = angulo_topo - (1.0 - fracao_restante) * (2.0 * math.pi)
+                angulo_final = angulo_topo - (2.0 * math.pi)
+                Quartz.CGContextMoveToPoint(contexto_cg, centro_x, centro_y)
+                Quartz.CGContextAddArc(
+                    contexto_cg,
+                    centro_x,
+                    centro_y,
+                    raio_disco - 0.8,
+                    angulo_inicial,
+                    angulo_final,
+                    1,
+                )
+                Quartz.CGContextClosePath(contexto_cg)
+                Quartz.CGContextFillPath(contexto_cg)
+
+        # Anel de acabamento translúcido e ícone central
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.1)
+        Quartz.CGContextSetRGBStrokeColor(contexto_cg, *cor_borda)
+        Quartz.CGContextAddArc(
+            contexto_cg, centro_x, centro_y, raio_disco, 0.0, 2.0 * math.pi, 0
+        )
+        Quartz.CGContextStrokePath(contexto_cg)
+
+        self._desenhar_icone_prancheta(
+            contexto_cg,
+            centro_x,
+            centro_y,
+            opacidade_escala=0.95 if self._falha_foco else 0.85,
+        )
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+
+class ObservadorEspacoAtivo(NSObject):
+    """Observa trocas de aplicativo/Space no macOS e mantém os painéis na frente."""
+
+    def init(self):
+        self = objc.super(ObservadorEspacoAtivo, self).init()
+        if self is None:
+            return None
+        self._controlador = None
+        return self
+
+    def aoMudarEspaco_(self, _notificacao) -> None:
+        if self._controlador is not None:
+            self._controlador._ao_trocar_janela_ou_espaco()
+
+
 class OverlayFlutuanteNativo:
     """
     Controlador thread-safe do painel transparente NSPanel (220x220 px)
-    que hospeda a `VisaoOverlayBrilhoDifuso`.
+    que hospeda a `VisaoOverlayBrilhoDifuso` e do ponto superior persistente.
     """
 
     def __init__(self) -> None:
         self._painel: Optional[NSPanel] = None
         self._visao: Optional[VisaoOverlayBrilhoDifuso] = None
+        self._painel_topo: Optional[NSPanel] = None
+        self._visao_topo: Optional[VisaoPontoStatusTopo] = None
+        self._painel_bolha: Optional[NSPanel] = None
+        self._visao_bolha: Optional[VisaoBolhaRecuperacao] = None
+        self._observador_espaco: Optional[ObservadorEspacoAtivo] = None
         self._esta_visivel = False
+        self._bolha_visivel = False
         self._inicializado = False
         self._modo_solicitado = "idle"
         self._trava = threading.Lock()
         self._evento_parar = threading.Event()
         self._evento_atividade = threading.Event()
         self._thread_quadros: Optional[threading.Thread] = None
+        self._contador_ticks = 0
+
+    def _configurar_painel_flutuante(self, quadro_alvo) -> NSPanel:
+        mascara_estilo = (
+            AppKit.NSWindowStyleMaskBorderless
+            | AppKit.NSWindowStyleMaskNonactivatingPanel
+        )
+        painel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            quadro_alvo,
+            mascara_estilo,
+            NSBackingStoreBuffered,
+            False,
+        )
+        if hasattr(painel, "setFloatingPanel_"):
+            painel.setFloatingPanel_(True)
+        # setLevel_ deve vir após setFloatingPanel_(True), pois setFloatingPanel_ redefine o nível para 3
+        painel.setLevel_(_obter_nivel_janela_maximo())
+        if hasattr(painel, "setWorksWhenModal_"):
+            painel.setWorksWhenModal_(True)
+        if hasattr(painel, "setCanHide_"):
+            painel.setCanHide_(False)
+        if hasattr(painel, "setBecomesKeyOnlyIfNeeded_"):
+            painel.setBecomesKeyOnlyIfNeeded_(True)
+        painel.setOpaque_(False)
+        painel.setBackgroundColor_(NSColor.clearColor())
+        painel.setIgnoresMouseEvents_(True)
+        painel.setHasShadow_(False)
+        painel.setHidesOnDeactivate_(False)
+        # Evita Stationary para que o WindowServer acompanhe trocas de Space / tela cheia com 3 dedos
+        comportamento = (
+            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+        )
+        if hasattr(AppKit, "NSWindowCollectionBehaviorIgnoresCycle"):
+            comportamento |= AppKit.NSWindowCollectionBehaviorIgnoresCycle
+        painel.setCollectionBehavior_(comportamento)
+        return painel
+
+    def _registrar_observadores_espaco(self) -> None:
+        if self._observador_espaco is not None:
+            return
+        try:
+            obs = ObservadorEspacoAtivo.alloc().init()
+            obs._controlador = self
+            centro = NSWorkspace.sharedWorkspace().notificationCenter()
+            if hasattr(AppKit, "NSWorkspaceActiveSpaceDidChangeNotification"):
+                centro.addObserver_selector_name_object_(
+                    obs,
+                    "aoMudarEspaco:",
+                    AppKit.NSWorkspaceActiveSpaceDidChangeNotification,
+                    None,
+                )
+            if hasattr(AppKit, "NSWorkspaceDidActivateApplicationNotification"):
+                centro.addObserver_selector_name_object_(
+                    obs,
+                    "aoMudarEspaco:",
+                    AppKit.NSWorkspaceDidActivateApplicationNotification,
+                    None,
+                )
+            self._observador_espaco = obs
+        except Exception as erro:
+            print(f"[OVERLAY] Aviso ao registrar observador de Space: {erro}")
+
+    def _reafirmar_painel_frente(self, painel: Optional[NSPanel], quadro=None) -> None:
+        """Reposiciona e força o painel para o topo absoluto da tela e do Space ativo."""
+        if painel is None:
+            return
+        if quadro is not None:
+            painel.setFrame_display_(quadro, False)
+        if hasattr(painel, "setLevel_"):
+            painel.setLevel_(_obter_nivel_janela_maximo())
+        painel.orderFrontRegardless()
+
+    def _reafirmar_frente_ativos(self) -> None:
+        """Garante que todos os indicadores visíveis estejam na frente do Space/janela atual."""
+        self._reposicionar_painel_se_necessario()
+        if self._painel_topo is not None:
+            self._reafirmar_painel_frente(self._painel_topo)
+        if self._modo_solicitado in ("listening", "processing"):
+            self._reafirmar_painel_frente(self._painel)
+        if self._bolha_visivel and self._painel_bolha is not None:
+            self._reafirmar_painel_frente(self._painel_bolha)
+
+    def _ao_trocar_janela_ou_espaco(self) -> None:
+        self._reafirmar_frente_ativos()
+        # Reafirma após a animação de deslize com 3 dedos (~0.35s e ~0.80s) concluir no WindowServer
+        if hasattr(AppHelper, "callLater"):
+            AppHelper.callLater(0.35, self._reafirmar_frente_ativos)
+            AppHelper.callLater(0.80, self._reafirmar_frente_ativos)
 
     def _garantir_painel_na_thread_principal(self) -> None:
         """Cria e configura o NSPanel transparente caso ainda não exista."""
-        if self._inicializado and self._painel is not None and self._visao is not None:
+        if (
+            self._inicializado
+            and self._painel is not None
+            and self._visao is not None
+            and self._painel_bolha is not None
+            and self._visao_bolha is not None
+        ):
             return
 
         try:
@@ -467,29 +1060,7 @@ class OverlayFlutuanteNativo:
                 largura=LARGURA_PADRAO_OVERLAY,
                 altura=ALTURA_PADRAO_OVERLAY,
             )
-            mascara_estilo = (
-                AppKit.NSWindowStyleMaskBorderless
-                | AppKit.NSWindowStyleMaskNonactivatingPanel
-            )
-
-            painel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-                quadro_alvo,
-                mascara_estilo,
-                NSBackingStoreBuffered,
-                False,
-            )
-            painel.setLevel_(AppKit.NSStatusWindowLevel + 2)
-            painel.setOpaque_(False)
-            painel.setBackgroundColor_(NSColor.clearColor())
-            painel.setIgnoresMouseEvents_(True)
-            painel.setHasShadow_(False)
-            painel.setHidesOnDeactivate_(False)
-            painel.setCollectionBehavior_(
-                AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-                | AppKit.NSWindowCollectionBehaviorStationary
-                | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-            )
-
+            painel = self._configurar_painel_flutuante(quadro_alvo)
             quadro_interno = NSMakeRect(
                 0.0,
                 0.0,
@@ -499,21 +1070,45 @@ class OverlayFlutuanteNativo:
             visao = VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(quadro_interno)
             painel.setContentView_(visao)
 
+            quadro_topo = _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO)
+            painel_topo = self._configurar_painel_flutuante(quadro_topo)
+            visao_topo = VisaoPontoStatusTopo.alloc().initWithFrame_(
+                NSMakeRect(0.0, 0.0, TAMANHO_PONTO_TOPO, TAMANHO_PONTO_TOPO)
+            )
+            painel_topo.setContentView_(visao_topo)
+
+            quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
+            painel_bolha = self._configurar_painel_flutuante(quadro_bolha)
+            visao_bolha = VisaoBolhaRecuperacao.alloc().initWithFrame_(
+                NSMakeRect(0.0, 0.0, TAMANHO_BOLHA_RECUPERACAO, TAMANHO_BOLHA_RECUPERACAO)
+            )
+            painel_bolha.setContentView_(visao_bolha)
+
             self._painel = painel
             self._visao = visao
+            self._painel_topo = painel_topo
+            self._visao_topo = visao_topo
+            self._painel_bolha = painel_bolha
+            self._visao_bolha = visao_bolha
             self._inicializado = True
+            self._registrar_observadores_espaco()
         except Exception as erro:
             print(f"[OVERLAY] Falha ao inicializar painel difuso: {erro}")
 
     def _reposicionar_painel_se_necessario(self) -> None:
-        """Mantém o painel centralizado caso a resolução ou monitor ativo mude."""
-        if self._painel is None:
-            return
-        quadro_alvo = _obter_quadro_alvo(
-            largura=LARGURA_PADRAO_OVERLAY,
-            altura=ALTURA_PADRAO_OVERLAY,
-        )
-        self._painel.setFrame_display_(quadro_alvo, False)
+        """Mantém os painéis posicionados na tela ativa caso o monitor/Space mude."""
+        if self._painel is not None:
+            quadro_alvo = _obter_quadro_alvo(
+                largura=LARGURA_PADRAO_OVERLAY,
+                altura=ALTURA_PADRAO_OVERLAY,
+            )
+            self._painel.setFrame_display_(quadro_alvo, False)
+        if self._painel_topo is not None:
+            quadro_topo = _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO)
+            self._painel_topo.setFrame_display_(quadro_topo, False)
+        if self._painel_bolha is not None:
+            quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
+            self._painel_bolha.setFrame_display_(quadro_bolha, False)
 
     def _laco_renderizacao(self) -> None:
         """
@@ -526,19 +1121,65 @@ class OverlayFlutuanteNativo:
                 break
 
             nivel_capturado = float(getattr(gravador, "nivel_atual", 0.0) or 0.0)
+            self._contador_ticks += 1
+            reafirmar_frente = (self._contador_ticks % 25) == 0
 
-            def _atualizar_quadro_interface(nivel_local: float = nivel_capturado) -> None:
+            def _atualizar_quadro_interface(
+                nivel_local: float = nivel_capturado,
+                reafirmar: bool = reafirmar_frente,
+            ) -> None:
                 if self._visao is None or self._painel is None:
                     return
                 continua_ativo = self._visao.atualizar_animacao(nivel_local)
+                if self._visao_topo is not None:
+                    self._visao_topo.setNeedsDisplay_(True)
+
+                bolha_ativa = (
+                    self._visao_bolha.atualizar_animacao()
+                    if self._visao_bolha is not None
+                    else False
+                )
+
+                if reafirmar and self._modo_solicitado in ("listening", "processing"):
+                    self._reposicionar_painel_se_necessario()
+                    self._painel.orderFrontRegardless()
+                    if self._painel_topo is not None:
+                        self._painel_topo.orderFrontRegardless()
+
+                if reafirmar and self._bolha_visivel and bolha_ativa and self._painel_bolha is not None:
+                    quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
+                    self._painel_bolha.setFrame_display_(quadro_bolha, False)
+                    self._painel_bolha.orderFrontRegardless()
+
                 if not continua_ativo and self._modo_solicitado == "idle":
                     if self._esta_visivel:
                         self._painel.orderOut_(None)
                         self._esta_visivel = False
+                    if self._painel_topo is not None:
+                        self._reafirmar_painel_frente(
+                            self._painel_topo,
+                            _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
+                        )
+
+                if not bolha_ativa and self._bolha_visivel and self._painel_bolha is not None:
+                    self._painel_bolha.setIgnoresMouseEvents_(True)
+                    self._painel_bolha.orderOut_(None)
+                    self._bolha_visivel = False
+
+                if not continua_ativo and self._modo_solicitado == "idle" and not bolha_ativa:
                     self._evento_atividade.clear()
 
             _executar_na_thread_principal(_atualizar_quadro_interface)
             time.sleep(INTERVALO_QUADRO_SEGUNDOS)
+
+    def _garantir_painel_inicial_visivel(self) -> None:
+        """Inicializa os painéis e mantém o ponto de status visível em todos os Spaces."""
+        self._garantir_painel_na_thread_principal()
+        if self._painel_topo is not None:
+            self._reafirmar_painel_frente(
+                self._painel_topo,
+                _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
+            )
 
     def iniciar(self) -> None:
         """Inicia o trabalhador de animação do overlay de forma idempotente."""
@@ -552,6 +1193,7 @@ class OverlayFlutuanteNativo:
                 daemon=True,
             )
             self._thread_quadros.start()
+        _executar_na_thread_principal(self._garantir_painel_inicial_visivel)
 
     def definir_modo(self, modo: str) -> None:
         """
@@ -576,21 +1218,87 @@ class OverlayFlutuanteNativo:
                 return
 
             if modo_normalizado in ("listening", "processing"):
+                if modo_normalizado == "listening" and self._bolha_visivel:
+                    if self._visao_bolha is not None:
+                        self._visao_bolha.ocultar_imediato()
+                    if self._painel_bolha is not None:
+                        self._painel_bolha.setIgnoresMouseEvents_(True)
+                        self._painel_bolha.orderOut_(None)
+                    self._bolha_visivel = False
                 self._reposicionar_painel_se_necessario()
                 self._visao.definir_modo_visual(modo_normalizado)
-                if not self._esta_visivel:
-                    self._painel.orderFrontRegardless()
-                    self._esta_visivel = True
+                if self._visao_topo is not None:
+                    self._visao_topo.definir_modo(modo_normalizado)
+                self._painel.orderFrontRegardless()
+                if self._painel_topo is not None:
+                    self._painel_topo.orderFrontRegardless()
+                self._esta_visivel = True
                 self._evento_atividade.set()
             else:
+                if self._visao_topo is not None:
+                    self._visao_topo.definir_modo("idle")
+                if self._painel_topo is not None:
+                    self._reafirmar_painel_frente(
+                        self._painel_topo,
+                        _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
+                    )
                 if self._esta_visivel:
                     self._visao.definir_modo_visual("idle")
                     self._evento_atividade.set()
                 else:
                     self._visao.forcar_ocultacao_imediata()
-                    self._evento_atividade.clear()
+                    if not self._bolha_visivel:
+                        self._evento_atividade.clear()
 
         _executar_na_thread_principal(_aplicar_modo_interface)
+
+    def exibir_bolha_recuperacao(
+        self,
+        texto: str,
+        falha_foco: bool = False,
+        duracao_segundos: float = DURACAO_PADRAO_BOLHA_SEGUNDOS,
+        ao_clicar=None,
+    ) -> None:
+        """Exibe a bolha regressiva de 20s no canto superior direito da tela ativa."""
+        if not (texto or "").strip():
+            return
+        self.iniciar()
+
+        def _mostrar_bolha_interface() -> None:
+            self._garantir_painel_na_thread_principal()
+            if self._painel_bolha is None or self._visao_bolha is None:
+                return
+            quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
+            self._painel_bolha.setFrame_display_(quadro_bolha, False)
+            self._painel_bolha.setIgnoresMouseEvents_(False)
+            self._visao_bolha.exibir(
+                texto=texto,
+                falha_foco=falha_foco,
+                duracao_segundos=duracao_segundos,
+                ao_clicar=ao_clicar,
+            )
+            self._painel_bolha.orderFrontRegardless()
+            self._bolha_visivel = True
+            self._evento_atividade.set()
+
+        _executar_na_thread_principal(_mostrar_bolha_interface)
+
+    def ocultar_bolha_recuperacao(self, estourar: bool = False) -> None:
+        """Encerra a bolha pós-fala imediatamente ou com animação de estouro."""
+        def _ocultar_bolha_interface() -> None:
+            if self._visao_bolha is None or self._painel_bolha is None:
+                self._bolha_visivel = False
+                return
+            self._painel_bolha.setIgnoresMouseEvents_(True)
+            if estourar and self._bolha_visivel:
+                self._visao_bolha.iniciar_estouro()
+                self._evento_atividade.set()
+            else:
+                self._visao_bolha.ocultar_imediato()
+                self._painel_bolha.orderOut_(None)
+                self._bolha_visivel = False
+
+        _executar_na_thread_principal(_ocultar_bolha_interface)
 
     def ocultar(self) -> None:
         """Solicita o fechamento suave do overlay (dissolução de 0.35s até desaparecer)."""
@@ -606,9 +1314,19 @@ class OverlayFlutuanteNativo:
         def _ocultar_imediato_interface() -> None:
             if self._visao is not None:
                 self._visao.forcar_ocultacao_imediata()
+            if self._visao_topo is not None:
+                self._visao_topo.definir_modo("idle")
+            if self._visao_bolha is not None:
+                self._visao_bolha.ocultar_imediato()
             if self._painel is not None and self._esta_visivel:
                 self._painel.orderOut_(None)
+                if self._painel_topo is not None:
+                    self._painel_topo.orderOut_(None)
                 self._esta_visivel = False
+            if self._painel_bolha is not None and self._bolha_visivel:
+                self._painel_bolha.setIgnoresMouseEvents_(True)
+                self._painel_bolha.orderOut_(None)
+                self._bolha_visivel = False
 
         _executar_na_thread_principal(_ocultar_imediato_interface)
 

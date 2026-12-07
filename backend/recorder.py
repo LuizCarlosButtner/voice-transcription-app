@@ -1,3 +1,5 @@
+import os
+import queue
 import threading
 import time
 import wave
@@ -212,16 +214,39 @@ def salvar_arquivo_audio(
     try:
         import soundfile as sf
 
-        sf.write(
-            str(caminho_ogg),
-            dados_audio,
-            int(taxa_amostragem),
-            format="OGG",
-            subtype="VORBIS",
+        caminho_temporario = caminho_ogg.with_name(
+            f".tmp_{os.getpid()}_{threading.get_ident()}_{caminho_ogg.name}"
         )
+        canais_escrita = int(dados_audio.shape[1]) if getattr(dados_audio, "ndim", 1) > 1 else CANAIS_PADRAO
+        bloco_amostras = int(taxa_amostragem) or TAXA_AMOSTRAGEM_PADRAO
+
+        # Áudios <= 1s usam sf.write diretamente (preserva mock sf.write em testes);
+        # áudios longos escrevem em blocos de 1s via SoundFile para evitar alloca/SIGBUS no libvorbis.
+        if len(dados_audio) <= bloco_amostras:
+            sf.write(
+                str(caminho_temporario),
+                dados_audio,
+                int(taxa_amostragem),
+                format="OGG",
+                subtype="VORBIS",
+            )
+        else:
+            with sf.SoundFile(
+                str(caminho_temporario),
+                mode="w",
+                samplerate=int(taxa_amostragem),
+                channels=canais_escrita,
+                format="OGG",
+                subtype="VORBIS",
+            ) as arquivo_ogg:
+                for inicio in range(0, len(dados_audio), bloco_amostras):
+                    arquivo_ogg.write(dados_audio[inicio : inicio + bloco_amostras])
+
+        os.replace(caminho_temporario, caminho_ogg)
         return caminho_ogg
     except Exception:
         caminho_wav = caminho_destino.with_suffix(".wav")
+        caminho_wav_tmp = caminho_wav.with_name(f".tmp_{os.getpid()}_{threading.get_ident()}_{caminho_wav.name}")
         if dados_audio.dtype == np.int16:
             dados_pcm16 = dados_audio
         elif np.issubdtype(dados_audio.dtype, np.floating) and (
@@ -231,11 +256,14 @@ def salvar_arquivo_audio(
         else:
             dados_pcm16 = np.clip(dados_audio, -32768, 32767).astype(np.int16)
 
-        with wave.open(str(caminho_wav), "wb") as arquivo_wav:
+        with wave.open(str(caminho_wav_tmp), "wb") as arquivo_wav:
             arquivo_wav.setnchannels(CANAIS_PADRAO)
             arquivo_wav.setsampwidth(2)
             arquivo_wav.setframerate(int(taxa_amostragem))
-            arquivo_wav.writeframes(dados_pcm16.tobytes())
+            bloco_wav = 64000
+            for inicio in range(0, len(dados_pcm16), bloco_wav):
+                arquivo_wav.writeframes(dados_pcm16[inicio : inicio + bloco_wav].tobytes())
+        os.replace(caminho_wav_tmp, caminho_wav)
         return caminho_wav
 
 
@@ -259,18 +287,23 @@ class GravadorAudio:
         self._dispositivo_ativo_indice: Optional[int] = None
         self._dispositivo_ativo_nome: Optional[str] = None
 
-        # Controle de fatias contínuas de segurança
+        # Controle de fatias contínuas de segurança (sem concatenação O(N²) sob trava)
         self._id_sessao: Optional[str] = None
+        self._amostras_totais: int = 0
         self._amostras_descarregadas: int = 0
+        self._indice_quadro_fatia: int = 0
         self._indice_fatia: int = 0
         self._arquivos_fatias: list[Path] = []
         self._thread_supervisora: Optional[threading.Thread] = None
         self._evento_parar_supervisor = threading.Event()
+        self._fila_escrita_fatias: queue.Queue = queue.Queue()
+        self._thread_escrita_fatias: Optional[threading.Thread] = None
 
         # Envelope suave de nível acústico e detecção de silêncio
         self._ultimo_instante_fala: float = 0.0
         self.nivel_atual: float = 0.0
         self.ao_parar_automatico: Optional[Callable[[], None]] = None
+        self.ao_salvar_fatia: Optional[Callable[[str, list[Path]], None]] = None
 
     @property
     def esta_gravando(self) -> bool:
@@ -406,6 +439,7 @@ class GravadorAudio:
             if not self._esta_gravando:
                 return
             self._quadros.append(dados_entrada.copy())
+            self._amostras_totais += int(len(dados_entrada))
             try:
                 pico = float(np.max(np.abs(dados_entrada)))
                 nivel_bruto = min(1.0, max(0.0, (pico - 120.0) / 3200.0))
@@ -451,8 +485,54 @@ class GravadorAudio:
                 except Exception:
                     pass
 
+    def _garantir_trabalhador_escrita_fatias(self) -> None:
+        """Mantém thread dedicada de escrita para não travar callback de áudio nem I/O."""
+        if (
+            self._thread_escrita_fatias is not None
+            and self._thread_escrita_fatias.is_alive()
+        ):
+            return
+
+        def _laco_escrita() -> None:
+            while True:
+                tarefa = self._fila_escrita_fatias.get()
+                try:
+                    if tarefa is None:
+                        break
+                    quadros_fatia, taxa_captura, indice_atual, id_sessao = tarefa
+                    if not quadros_fatia:
+                        continue
+                    fatia_bruta = np.concatenate(quadros_fatia, axis=0)
+                    fatia_final = _reamostrar_audio(
+                        fatia_bruta, taxa_captura, self.taxa_amostragem
+                    )
+                    destino_fatia = (
+                        _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_atual}.ogg"
+                    )
+                    caminho_salvo = salvar_arquivo_audio(
+                        fatia_final, destino_fatia, self.taxa_amostragem
+                    )
+                    with self._trava:
+                        self._arquivos_fatias.append(caminho_salvo)
+                        fatias_snapshot = list(self._arquivos_fatias)
+                    retorno_fatia = self.ao_salvar_fatia
+                    if retorno_fatia is not None:
+                        try:
+                            retorno_fatia(id_sessao, fatias_snapshot)
+                        except Exception:
+                            pass
+                except Exception as erro:
+                    print(f"[GRAVADOR] Falha ao gravar fatia em disco: {erro}")
+                finally:
+                    self._fila_escrita_fatias.task_done()
+
+        self._thread_escrita_fatias = threading.Thread(
+            target=_laco_escrita, name="EscritaFatiasAudioThread", daemon=True
+        )
+        self._thread_escrita_fatias.start()
+
     def _verificar_gravacao_fatia(self) -> None:
-        """Salva fatias periódicas em disco quando a gravação ultrapassa o limiar configurado."""
+        """Separa fatias novas em O(1) sob trava e delega escrita em disco para thread dedicada."""
         configuracoes = obter_configuracoes()
         if not configuracoes.backup_fatias_ativo:
             return
@@ -468,32 +548,28 @@ class GravadorAudio:
             limiar_inicio_amostras = int(segundos_inicio * taxa_captura)
             limiar_fatia_amostras = int(segundos_fatia * taxa_captura)
 
-            total_amostras = sum(len(quadro) for quadro in self._quadros)
+            total_amostras = self._amostras_totais
             amostras_pendentes = total_amostras - self._amostras_descarregadas
 
             if (
                 total_amostras >= limiar_inicio_amostras
                 and amostras_pendentes >= limiar_fatia_amostras
             ):
-                audio_completo = np.concatenate(self._quadros, axis=0)
-                fatia_bruta = audio_completo[
-                    self._amostras_descarregadas : self._amostras_descarregadas
-                    + limiar_fatia_amostras
-                ]
-                self._amostras_descarregadas += limiar_fatia_amostras
+                quadros_novos = self._quadros[self._indice_quadro_fatia :]
+                if not quadros_novos:
+                    return
+                self._indice_quadro_fatia = len(self._quadros)
+                self._amostras_descarregadas = total_amostras
                 indice_atual = self._indice_fatia
                 self._indice_fatia += 1
                 id_sessao = self._id_sessao or f"sessao_{int(time.time())}"
             else:
                 return
 
-        fatia_final = _reamostrar_audio(fatia_bruta, taxa_captura, self.taxa_amostragem)
-        destino_fatia = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_atual}.ogg"
-        caminho_salvo = salvar_arquivo_audio(
-            fatia_final, destino_fatia, self.taxa_amostragem
+        self._garantir_trabalhador_escrita_fatias()
+        self._fila_escrita_fatias.put(
+            (quadros_novos, taxa_captura, indice_atual, id_sessao)
         )
-        with self._trava:
-            self._arquivos_fatias.append(caminho_salvo)
 
     def iniciar(self, id_sessao: Optional[str] = None) -> tuple[bool, str]:
         """Inicia a captura do microfone com suporte a contingência de taxa de amostragem."""
@@ -516,7 +592,9 @@ class GravadorAudio:
             self._esta_gravando = True
             self._instante_inicio = time.time()
             self._id_sessao = id_sessao or f"rec_{int(time.time() * 1000)}"
+            self._amostras_totais = 0
             self._amostras_descarregadas = 0
+            self._indice_quadro_fatia = 0
             self._indice_fatia = 0
             self._arquivos_fatias = []
             self._ultimo_instante_fala = time.time()
@@ -610,10 +688,33 @@ class GravadorAudio:
                     "reason": "Nenhum quadro de áudio capturado",
                 }
 
-            dados_brutos = np.concatenate(self._quadros, axis=0)
+            quadros_capturados = self._quadros
+            indice_pendente = self._indice_quadro_fatia
+            ja_tem_fatias = self._indice_fatia > 0
+            indice_fatia_residual = self._indice_fatia
             self._quadros = []
+
+        # Aguarda flush pendente das fatias antes de consolidar
+        if self._thread_escrita_fatias is not None and self._thread_escrita_fatias.is_alive():
+            self._fila_escrita_fatias.join()
+
+        # Grava o restante dos quadros como fatia final quando a sessão já entrou em modo fatiado
+        quadros_restantes = quadros_capturados[indice_pendente:] if ja_tem_fatias else []
+        if quadros_restantes:
+            try:
+                residual_bruto = np.concatenate(quadros_restantes, axis=0)
+                residual_final = _reamostrar_audio(residual_bruto, taxa_captura, self.taxa_amostragem)
+                destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
+                caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
+                with self._trava:
+                    self._arquivos_fatias.append(caminho_residual)
+            except Exception as erro:
+                print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
+
+        with self._trava:
             fatias_gravadas = list(self._arquivos_fatias)
 
+        dados_brutos = np.concatenate(quadros_capturados, axis=0)
         dados_audio = _reamostrar_audio(dados_brutos, taxa_captura, self.taxa_amostragem)
 
         diretorio_audios = _obter_diretorio_audios()
@@ -655,6 +756,7 @@ class GravadorAudio:
             "mean_amplitude": amplitude_media,
             "is_silent": amplitude_maxima < 150,
             "chunks_count": len(fatias_gravadas),
+            "chunks_paths": [str(caminho) for caminho in fatias_gravadas],
         }
 
     def cancelar(self, caminho_destino: Optional[Path] = None) -> dict:
@@ -697,10 +799,33 @@ class GravadorAudio:
                     "samples": 0,
                 }
 
-            dados_brutos = np.concatenate(self._quadros, axis=0)
+            quadros_capturados = self._quadros
+            indice_pendente = self._indice_quadro_fatia
+            ja_tem_fatias = self._indice_fatia > 0
+            indice_fatia_residual = self._indice_fatia
             self._quadros = []
+
+        # Aguarda flush pendente das fatias antes de consolidar
+        if self._thread_escrita_fatias is not None and self._thread_escrita_fatias.is_alive():
+            self._fila_escrita_fatias.join()
+
+        # Grava o restante dos quadros como fatia final quando a sessão já entrou em modo fatiado
+        quadros_restantes = quadros_capturados[indice_pendente:] if ja_tem_fatias else []
+        if quadros_restantes:
+            try:
+                residual_bruto = np.concatenate(quadros_restantes, axis=0)
+                residual_final = _reamostrar_audio(residual_bruto, taxa_captura, self.taxa_amostragem)
+                destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
+                caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
+                with self._trava:
+                    self._arquivos_fatias.append(caminho_residual)
+            except Exception as erro:
+                print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
+
+        with self._trava:
             fatias_gravadas = list(self._arquivos_fatias)
 
+        dados_brutos = np.concatenate(quadros_capturados, axis=0)
         dados_audio = _reamostrar_audio(dados_brutos, taxa_captura, self.taxa_amostragem)
 
         diretorio_audios = _obter_diretorio_audios()

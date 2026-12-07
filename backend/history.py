@@ -216,9 +216,15 @@ class GerenciadorHistorico:
         provedor: Optional[str] = None,
         caminho_audio: Optional[str] = None,
         motivo: str = "Transcrito, mas inserção no cursor não confirmada",
+        arquivos_fatias: Optional[list[str]] = None,
     ) -> None:
         """Marca o registro como transcrito, porém aguardando recuperação/colagem manual."""
         caminho_str = str(caminho_audio) if caminho_audio is not None else None
+        fatias_json = (
+            json.dumps([str(caminho) for caminho in arquivos_fatias])
+            if arquivos_fatias
+            else None
+        )
         with obter_conexao() as conexao:
             conexao.execute(
                 """
@@ -231,6 +237,7 @@ class GerenciadorHistorico:
                     grammar_fixed = ?,
                     provider = COALESCE(?, provider),
                     audio_path = COALESCE(?, audio_path),
+                    chunk_files_json = COALESCE(?, chunk_files_json),
                     error_message = ?
                 WHERE id = ?
                 """,
@@ -242,6 +249,7 @@ class GerenciadorHistorico:
                     1 if gramatica_corrigida else 0,
                     provedor,
                     caminho_str,
+                    fatias_json,
                     motivo,
                     id_registro,
                 ),
@@ -283,6 +291,26 @@ class GerenciadorHistorico:
             )
             conexao.commit()
 
+    def atualizar_fatias_sessao(
+        self,
+        id_registro: str,
+        arquivos_fatias: list[str],
+    ) -> None:
+        """Persiste incrementalmente os caminhos das fatias em disco durante gravações longas."""
+        if not id_registro or not arquivos_fatias:
+            return
+        fatias_json = json.dumps([str(caminho) for caminho in arquivos_fatias])
+        with obter_conexao() as conexao:
+            conexao.execute(
+                """
+                UPDATE transcriptions
+                SET chunk_files_json = ?
+                WHERE id = ?
+                """,
+                (fatias_json, id_registro),
+            )
+            conexao.commit()
+
     def marcar_erro(
         self,
         id_registro: str,
@@ -290,9 +318,15 @@ class GerenciadorHistorico:
         mensagem_erro: str,
         provedor: Optional[str] = None,
         caminho_audio: Optional[str] = None,
+        arquivos_fatias: Optional[list[str]] = None,
     ) -> None:
         """Marca o registro com falha de captura ou de transcrição."""
         caminho_str = str(caminho_audio) if caminho_audio is not None else None
+        fatias_json = (
+            json.dumps([str(caminho) for caminho in arquivos_fatias])
+            if arquivos_fatias
+            else None
+        )
         with obter_conexao() as conexao:
             conexao.execute(
                 """
@@ -301,10 +335,11 @@ class GerenciadorHistorico:
                     duration_ms = ?,
                     error_message = ?,
                     provider = COALESCE(?, provider),
-                    audio_path = COALESCE(?, audio_path)
+                    audio_path = COALESCE(?, audio_path),
+                    chunk_files_json = COALESCE(?, chunk_files_json)
                 WHERE id = ?
                 """,
-                (duracao_ms, mensagem_erro, provedor, caminho_str, id_registro),
+                (duracao_ms, mensagem_erro, provedor, caminho_str, fatias_json, id_registro),
             )
             conexao.commit()
 
@@ -478,7 +513,20 @@ class GerenciadorHistorico:
                 for candidato in diretorio_audios.glob(f"{id_sessao}.*")
                 if "_chunk_" not in candidato.name and "_fatia_" not in candidato.name
             ]
-            if candidatos_finais and existente and existente.get("status") != "pending":
+            soma_tamanho_fatias = sum(
+                arquivo_fatia.stat().st_size
+                for arquivo_fatia in arquivos_ordenados
+                if arquivo_fatia.exists()
+            )
+            principal_valido = False
+            if candidatos_finais:
+                try:
+                    tam_principal = candidatos_finais[0].stat().st_size
+                    principal_valido = tam_principal >= int(soma_tamanho_fatias * 0.5)
+                except Exception:
+                    principal_valido = False
+
+            if principal_valido and existente and existente.get("status") != "pending":
                 continue
 
             duracao_total_ms = 0
@@ -493,7 +541,7 @@ class GerenciadorHistorico:
 
             audio_principal = (
                 str(candidatos_finais[0])
-                if candidatos_finais
+                if principal_valido
                 else str(arquivos_ordenados[0])
             )
             lista_caminhos = [str(caminho) for caminho in arquivos_ordenados]

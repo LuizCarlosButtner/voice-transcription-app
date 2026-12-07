@@ -13,6 +13,28 @@ ARQUIVO_CONFIGURACOES = DIRETORIO_BASE_APP / "settings.json"
 ARQUIVO_BANCO_HISTORICO = DIRETORIO_BASE_APP / "history.db"
 
 MODOS_ACIONAMENTO_VALIDOS = ("hibrido", "segurar", "alternar")
+MODOS_BOLHA_RECUPERACAO_VALIDOS = ("sempre", "somente_falha", "desativada")
+ACOES_CLIQUE_BOLHA_VALIDAS = ("copiar", "colar_com_atraso")
+
+
+def _normalizar_modo_bolha_recuperacao(valor: Any) -> str:
+    """Normaliza o modo de exibição da bolha pós-transcrição para valores canônicos em PT-BR."""
+    if not isinstance(valor, str):
+        return "sempre"
+    texto = valor.strip().lower()
+    if texto in MODOS_BOLHA_RECUPERACAO_VALIDOS:
+        return texto
+    return "sempre"
+
+
+def _normalizar_acao_clique_bolha(valor: Any) -> str:
+    """Normaliza a ação executada ao clicar na bolha pós-transcrição."""
+    if not isinstance(valor, str):
+        return "copiar"
+    texto = valor.strip().lower()
+    if texto in ACOES_CLIQUE_BOLHA_VALIDAS:
+        return texto
+    return "copiar"
 
 
 def _normalizar_modo_acionamento(valor: Any) -> str:
@@ -75,9 +97,16 @@ class Configuracoes(BaseModel):
 
     # Backup em fatias contínuas e proteção anti-perda
     backup_fatias_ativo: bool = Field(default=True, alias="chunk_backup_enabled")
-    inicio_fatias_segundos: int = Field(default=40, alias="chunk_start_seconds")
+    inicio_fatias_segundos: int = Field(default=30, alias="chunk_start_seconds")
     duracao_fatia_segundos: int = Field(default=30, alias="chunk_seconds")
     parada_silencio_segundos: int = Field(default=60, alias="silence_auto_stop_seconds")
+
+    # Bolha circular pós-fala (recuperação rápida de 20s)
+    modo_bolha_recuperacao: str = Field(default="sempre", alias="recovery_bubble_mode")
+    acao_clique_bolha: str = Field(default="copiar", alias="recovery_bubble_click_action")
+    duracao_bolha_recuperacao_segundos: int = Field(
+        default=20, alias="recovery_bubble_seconds"
+    )
 
     # Sistema e rede
     endereco_host: str = Field(default="127.0.0.1", alias="host")
@@ -112,6 +141,24 @@ class Configuracoes(BaseModel):
                 copia_dados["modo_acionamento"] = "hibrido"
                 copia_dados["modo_alternar"] = False
             copia_dados.pop("toggle_mode", None)
+
+        if "modo_bolha_recuperacao" in copia_dados:
+            copia_dados["modo_bolha_recuperacao"] = _normalizar_modo_bolha_recuperacao(
+                copia_dados["modo_bolha_recuperacao"]
+            )
+        elif "recovery_bubble_mode" in copia_dados:
+            copia_dados["recovery_bubble_mode"] = _normalizar_modo_bolha_recuperacao(
+                copia_dados["recovery_bubble_mode"]
+            )
+
+        if "acao_clique_bolha" in copia_dados:
+            copia_dados["acao_clique_bolha"] = _normalizar_acao_clique_bolha(
+                copia_dados["acao_clique_bolha"]
+            )
+        elif "recovery_bubble_click_action" in copia_dados:
+            copia_dados["recovery_bubble_click_action"] = _normalizar_acao_clique_bolha(
+                copia_dados["recovery_bubble_click_action"]
+            )
 
         return copia_dados
 
@@ -159,6 +206,9 @@ class Configuracoes(BaseModel):
             "chunk_start_seconds": self.inicio_fatias_segundos,
             "chunk_seconds": self.duracao_fatia_segundos,
             "silence_auto_stop_seconds": self.parada_silencio_segundos,
+            "recovery_bubble_mode": self.modo_bolha_recuperacao,
+            "recovery_bubble_click_action": self.acao_clique_bolha,
+            "recovery_bubble_seconds": self.duracao_bolha_recuperacao_segundos,
             "host": self.endereco_host,
             "port": self.porta,
             "auto_start_login": self.iniciar_no_login,

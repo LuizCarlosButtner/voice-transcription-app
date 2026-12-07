@@ -8,6 +8,9 @@ import httpx
 from config import obter_chave_groq, obter_configuracoes
 
 URL_CHAT_GROQ = "https://api.groq.com/openai/v1/chat/completions"
+MODELO_CONTINGENCIA_GROQ = "llama-3.3-70b-versatile"
+TEMPO_LIMITE_REESCRITA_SEGUNDOS = 60.0
+TAMANHO_BLOCO_REESCRITA = 2400
 
 INSTRUCOES_TOM_PTBR: dict[str, str] = {
     "verbatim": """Você é um pontuador gramatical estrito de transcrição de voz em português brasileiro.
@@ -68,6 +71,75 @@ class ReescritorTexto:
     def _obter_chave(self) -> Optional[str]:
         return self._chave_explicita or obter_chave_groq()
 
+    def _dividir_texto_em_blocos(self, texto: str, limite: int = TAMANHO_BLOCO_REESCRITA) -> list[str]:
+        """Divide textos longos respeitando parágrafos e frases para não truncar saídas."""
+        limpo = texto.strip()
+        if len(limpo) <= limite:
+            return [limpo]
+
+        blocos: list[str] = []
+        restante = limpo
+        while len(restante) > limite:
+            corte = restante.rfind("\n", 0, limite)
+            if corte < limite // 2:
+                corte = max(
+                    restante.rfind(". ", 0, limite),
+                    restante.rfind("? ", 0, limite),
+                    restante.rfind("! ", 0, limite),
+                )
+                if corte > 0:
+                    corte += 1
+            if corte < limite // 2:
+                corte = restante.rfind(" ", 0, limite)
+            if corte <= 0:
+                corte = limite
+            blocos.append(restante[:corte].strip())
+            restante = restante[corte:].strip()
+        if restante:
+            blocos.append(restante)
+        return blocos
+
+    async def _consultar_modelo_groq(
+        self,
+        cliente: httpx.AsyncClient,
+        chave_api: str,
+        modelo: str,
+        instrucao_sistema: str,
+        texto_usuario: str,
+    ) -> tuple[int, Optional[str], Optional[str]]:
+        max_tokens = min(8192, max(1024, int(len(texto_usuario) * 1.4)))
+        carga_requisicao = {
+            "model": modelo,
+            "messages": [
+                {"role": "system", "content": instrucao_sistema},
+                {"role": "user", "content": texto_usuario},
+            ],
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+        }
+        cabecalhos = {
+            "Authorization": f"Bearer {chave_api}",
+            "Content-Type": "application/json",
+        }
+        resposta = await cliente.post(
+            URL_CHAT_GROQ,
+            headers=cabecalhos,
+            json=carga_requisicao,
+        )
+        if resposta.status_code != 200:
+            return resposta.status_code, None, resposta.text[:200]
+        dados_resposta = resposta.json()
+        texto_transformado = (
+            dados_resposta["choices"][0]["message"]["content"].strip()
+        )
+        if (
+            texto_transformado.startswith('"')
+            and texto_transformado.endswith('"')
+            and len(texto_transformado) > 2
+        ):
+            texto_transformado = texto_transformado[1:-1].strip()
+        return 200, texto_transformado, None
+
     async def reescrever(
         self,
         texto_bruto: str,
@@ -75,7 +147,7 @@ class ReescritorTexto:
         correcao_gramatical: Optional[bool] = None,
         traduzir_para_ingles: Optional[bool] = None,
     ) -> dict[str, Any]:
-        """Processa o texto bruto conforme o tom, gramática e opção de tradução."""
+        """Processa o texto bruto em blocos seguros com timeout estendido e contingência de modelo."""
         inicio = time.time()
         if not texto_bruto or not texto_bruto.strip():
             return {
@@ -138,61 +210,57 @@ class ReescritorTexto:
         else:
             instrucao_sistema = INSTRUCOES_TOM_PTBR[tom_selecionado]
 
-        modelo = configuracoes.modelo_llm_groq or "qwen/qwen3.8-27b"
+        modelo_primario = configuracoes.modelo_llm_groq or "qwen/qwen3.8-27b"
+        modelos_tentativa = [modelo_primario]
+        if MODELO_CONTINGENCIA_GROQ not in modelos_tentativa:
+            modelos_tentativa.append(MODELO_CONTINGENCIA_GROQ)
+
+        blocos = self._dividir_texto_em_blocos(texto_bruto.strip())
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as cliente:
-                carga_requisicao = {
-                    "model": modelo,
-                    "messages": [
-                        {"role": "system", "content": instrucao_sistema},
-                        {"role": "user", "content": texto_bruto.strip()},
-                    ],
-                    "temperature": 0.2,
-                    "max_tokens": 1024,
-                }
-                cabecalhos = {
-                    "Authorization": f"Bearer {chave_api}",
-                    "Content-Type": "application/json",
-                }
-                resposta = await cliente.post(
-                    URL_CHAT_GROQ,
-                    headers=cabecalhos,
-                    json=carga_requisicao,
-                )
+            async with httpx.AsyncClient(timeout=TEMPO_LIMITE_REESCRITA_SEGUNDOS) as cliente:
+                partes_reescritas: list[str] = []
+                ultimo_codigo = 0
+                for bloco in blocos:
+                    bloco_ok = None
+                    for modelo_atual in modelos_tentativa:
+                        cod, txt_res, _det = await self._consultar_modelo_groq(
+                            cliente,
+                            chave_api,
+                            modelo_atual,
+                            instrucao_sistema,
+                            bloco,
+                        )
+                        ultimo_codigo = cod
+                        if cod == 200 and txt_res:
+                            bloco_ok = txt_res
+                            break
+                        if cod not in (400, 404, 422):
+                            break
+                    if bloco_ok is None:
+                        tempo_ms = int((time.time() - inicio) * 1000)
+                        return {
+                            "ok": True,
+                            "text": texto_bruto.strip(),
+                            "tone": tom_selecionado,
+                            "grammar_fixed": False,
+                            "translated": False,
+                            "took_ms": tempo_ms,
+                            "fallback_used": True,
+                            "warning": f"HTTP {ultimo_codigo} na API LLM; mantido texto bruto",
+                        }
+                    partes_reescritas.append(bloco_ok)
+
                 tempo_ms = int((time.time() - inicio) * 1000)
-
-                if resposta.status_code == 200:
-                    dados_resposta = resposta.json()
-                    texto_transformado = (
-                        dados_resposta["choices"][0]["message"]["content"].strip()
-                    )
-                    if (
-                        texto_transformado.startswith('"')
-                        and texto_transformado.endswith('"')
-                        and len(texto_transformado) > 2
-                    ):
-                        texto_transformado = texto_transformado[1:-1].strip()
-                    return {
-                        "ok": True,
-                        "text": texto_transformado,
-                        "tone": tom_selecionado,
-                        "grammar_fixed": True,
-                        "translated": deve_traduzir,
-                        "took_ms": tempo_ms,
-                        "fallback_used": False,
-                        "warning": None,
-                    }
-
                 return {
                     "ok": True,
-                    "text": texto_bruto.strip(),
+                    "text": "\n\n".join(partes_reescritas).strip(),
                     "tone": tom_selecionado,
-                    "grammar_fixed": False,
-                    "translated": False,
+                    "grammar_fixed": True,
+                    "translated": deve_traduzir,
                     "took_ms": tempo_ms,
-                    "fallback_used": True,
-                    "warning": f"HTTP {resposta.status_code} na API LLM; mantido texto bruto",
+                    "fallback_used": False,
+                    "warning": None,
                 }
         except Exception as erro:
             tempo_ms = int((time.time() - inicio) * 1000)

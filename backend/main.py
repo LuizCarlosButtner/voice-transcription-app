@@ -9,6 +9,13 @@ import subprocess
 import sys
 import threading
 import time
+
+# Amplia a pilha padrão de threads secundárias no macOS (512 KB -> 8 MB)
+# evitando estouro de pilha (SIGBUS) em bibliotecas C de áudio (libsndfile/libvorbis)
+try:
+    threading.stack_size(8 * 1024 * 1024)
+except Exception:
+    pass
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -212,6 +219,18 @@ class AtualizacaoConfiguracoes(BaseModel):
     parada_silencio_segundos: Optional[int] = Field(
         default=None,
         alias="silence_auto_stop_seconds",
+    )
+    modo_bolha_recuperacao: Optional[str] = Field(
+        default=None,
+        alias="recovery_bubble_mode",
+    )
+    acao_clique_bolha: Optional[str] = Field(
+        default=None,
+        alias="recovery_bubble_click_action",
+    )
+    duracao_bolha_recuperacao_segundos: Optional[int] = Field(
+        default=None,
+        alias="recovery_bubble_seconds",
     )
     endereco_host: Optional[str] = Field(default=None, alias="host")
     porta: Optional[int] = Field(default=None, alias="port")
@@ -527,7 +546,8 @@ async def repetir_transcricao_rota(id_registro: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Registro não encontrado")
 
     caminho_audio = Path(registro.get("audio_path") or "")
-    if not caminho_audio.exists() or caminho_audio.stat().st_size == 0:
+    tem_fatias = bool(registro.get("chunk_files_json"))
+    if not tem_fatias and (not caminho_audio.exists() or caminho_audio.stat().st_size == 0):
         raise HTTPException(
             status_code=400,
             detail="Arquivo de áudio original não encontrado em disco para reprocessamento",
@@ -537,7 +557,7 @@ async def repetir_transcricao_rota(id_registro: str) -> dict[str, Any]:
     idioma = registro.get("language") or configuracoes.idioma
     tom = registro.get("tone") or configuracoes.tom
 
-    resultado_transcricao = await transcritor.transcrever(caminho_audio, idioma=idioma)
+    resultado_transcricao = await transcritor.transcrever_registro(registro, idioma=idioma)
     tempo_ms = int(resultado_transcricao.get("took_ms", 0) or 0)
     if not resultado_transcricao.get("ok"):
         mensagem_erro = resultado_transcricao.get("error") or "Falha ao reprocessar transcrição"
