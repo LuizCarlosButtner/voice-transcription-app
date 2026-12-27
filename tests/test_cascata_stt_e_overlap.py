@@ -142,6 +142,87 @@ def test_cascata_stt_cota_429_desce_para_local_e_ativa_cooldown(
     assert len(progressos) >= 2
 
 
+def test_dropoff_no_meio_de_quatro_fatias_groq_para_whisper_local(
+    ambiente_isolado: dict[str, Path],
+    onda_senoidal_fala,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Em 4 fatias de 30s, Groq transcreve 1 e 2, dá 429 na 3, e Whisper local conclui 3 e 4."""
+    import config
+    import recorder
+    import transcriber
+
+    config.atualizar_configuracoes({"tentativas_por_provedor": 2})
+
+    fatias = [
+        recorder.salvar_arquivo_audio(
+            onda_senoidal_fala, ambiente_isolado["diretorio_audios"] / f"bloco_{idx}.ogg"
+        )
+        for idx in range(4)
+    ]
+
+    registro_execucoes: list[tuple[str, str]] = []
+
+    class ProvedorGroqCaiNaTerceira:
+        nome = "groq"
+
+        async def transcrever(self, caminho_audio: Path, **_kw) -> dict[str, Any]:
+            nome_fatia = Path(caminho_audio).stem
+            registro_execucoes.append(("groq", nome_fatia))
+            if nome_fatia == "bloco_0":
+                return {"ok": True, "text": "Primeiro bloco gravado pelo Groq", "provider": "groq", "took_ms": 20, "error": None}
+            if nome_fatia == "bloco_1":
+                return {"ok": True, "text": "segundo bloco também pelo Groq", "provider": "groq", "took_ms": 20, "error": None}
+            return {
+                "ok": False,
+                "text": "",
+                "provider": "groq",
+                "took_ms": 15,
+                "cota_esgotada": True,
+                "cooldown_segundos": 120.0,
+                "error": "HTTP 429 cota esgotada",
+            }
+
+    class ProvedorWhisperAssumeResto:
+        nome = "whisper_local"
+
+        def esta_disponivel(self) -> bool:
+            return True
+
+        async def transcrever(self, caminho_audio: Path, **_kw) -> dict[str, Any]:
+            nome_fatia = Path(caminho_audio).stem
+            registro_execucoes.append(("whisper_local", nome_fatia))
+            if nome_fatia == "bloco_2":
+                return {"ok": True, "text": "terceiro bloco assumido localmente", "provider": "whisper_local:small-q5_1", "took_ms": 120, "error": None}
+            return {"ok": True, "text": "e quarto bloco fechado sem perda.", "provider": "whisper_local:small-q5_1", "took_ms": 110, "error": None}
+
+    gestor = transcriber.GerenciadorTranscricao()
+    monkeypatch.setattr(
+        gestor,
+        "_provedores",
+        {
+            "groq": ProvedorGroqCaiNaTerceira(),
+            "whisper_local": ProvedorWhisperAssumeResto(),
+        },
+    )
+
+    resultado = asyncio.run(gestor.transcrever_fatias(fatias, idioma="pt"))
+    assert resultado["ok"] is True
+    assert "Primeiro bloco gravado pelo Groq" in resultado["text"]
+    assert "segundo bloco também pelo Groq" in resultado["text"]
+    assert "terceiro bloco assumido localmente" in resultado["text"]
+    assert "e quarto bloco fechado sem perda." in resultado["text"]
+    # Groq executou bloco_0, bloco_1 e falhou com 429 em bloco_2 -> pulada em bloco_3
+    assert registro_execucoes == [
+        ("groq", "bloco_0"),
+        ("groq", "bloco_1"),
+        ("groq", "bloco_2"),
+        ("whisper_local", "bloco_2"),
+        ("whisper_local", "bloco_3"),
+    ]
+    assert gestor.provedor_em_cooldown("groq") is True
+
+
 def test_preservacao_texto_parcial_quando_segunda_fatia_falha(
     ambiente_isolado: dict[str, Path],
     onda_senoidal_fala,

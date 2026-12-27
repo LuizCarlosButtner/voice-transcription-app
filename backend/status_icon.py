@@ -75,6 +75,20 @@ ACOES_CLIQUE_BOLHA = [
     ("colar_com_atraso", "Ao clicar: Aguardar 2s e colar no cursor"),
 ]
 
+ESTILOS_OVERLAY = [
+    ("ondas_fluida", "Ondas Separadas (Grave / Médio / Agudo)"),
+    ("barras_wave", "Barras em Wave Fluido"),
+    ("sanfona_fft", "Sanfona Lateral FFT (25 barras)"),
+    ("gemini_barras", "Gemini Minimal (13 barras)"),
+    ("capsula_superwhisper", "Cápsula Clássica (LED + Barras)"),
+]
+
+ESTILOS_TOAST = [
+    ("escadinha_gaveta", "Escadinha em Gaveta (Empilhados)"),
+    ("compacto_minimal", "Pílulas Compactas Empilhadas"),
+    ("unico_classico", "Toast Único (Substitui anterior)"),
+]
+
 
 def _despachar_para_thread_principal(operacao) -> None:
     """Garante que mutações de itens Cocoa/rumps ocorram exclusivamente na Main Thread."""
@@ -202,6 +216,33 @@ class AplicativoBandejaVoz(rumps.App):
             self.menu_bolha_recuperacao.add(item_acao)
 
         self.menu.add(self.menu_bolha_recuperacao)
+
+        self.menu_estilo_overlay = rumps.MenuItem("🎨 Estilo das Ondas")
+        self._itens_estilo_overlay: dict[str, rumps.MenuItem] = {}
+        estilo_overlay_ativo = getattr(configuracoes, "estilo_overlay", "ondas_fluida") or "ondas_fluida"
+        for chave_est, rotulo_est in ESTILOS_OVERLAY:
+            item_est = rumps.MenuItem(
+                rotulo_est,
+                callback=self._criar_retorno_estilo_overlay(chave_est),
+            )
+            item_est.state = 1 if chave_est == estilo_overlay_ativo else 0
+            self._itens_estilo_overlay[chave_est] = item_est
+            self.menu_estilo_overlay.add(item_est)
+        self.menu.add(self.menu_estilo_overlay)
+
+        self.menu_estilo_toast = rumps.MenuItem("🔔 Estilo dos Toasts")
+        self._itens_estilo_toast: dict[str, rumps.MenuItem] = {}
+        estilo_toast_ativo = getattr(configuracoes, "estilo_toast", "escadinha_gaveta") or "escadinha_gaveta"
+        for chave_toast, rotulo_toast in ESTILOS_TOAST:
+            item_t = rumps.MenuItem(
+                rotulo_toast,
+                callback=self._criar_retorno_estilo_toast(chave_toast),
+            )
+            item_t.state = 1 if chave_toast == estilo_toast_ativo else 0
+            self._itens_estilo_toast[chave_toast] = item_t
+            self.menu_estilo_toast.add(item_t)
+        self.menu.add(self.menu_estilo_toast)
+
         self.menu.add(rumps.separator)
 
         # 7. Submenu de Preferências
@@ -310,6 +351,7 @@ class AplicativoBandejaVoz(rumps.App):
         if self.servico_ref is not None:
             self.servico_ref.ao_concluir_transcricao = self.ao_concluir_transcricao_servico
             self.servico_ref.ao_exibir_toast = self.ao_exibir_toast_servico
+            self.servico_ref.ao_ocultar_toast = self.ao_ocultar_toast_servico
             self.servico_ref.ao_solicitar_reinicio = self.ao_solicitar_reinicio_automatico
         self._registrar_observador_despertar()
         overlay_flutuante.iniciar()
@@ -467,6 +509,42 @@ class AplicativoBandejaVoz(rumps.App):
             ao_clicar=self._ao_clicar_bolha_recuperacao,
         )
 
+    def _criar_retorno_estilo_overlay(self, chave_estilo: str):
+        """Gera callback para trocar o estilo visual das ondas instantaneamente."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"overlay_style": chave_estilo})
+            for codigo, item in self._itens_estilo_overlay.items():
+                item.state = 1 if codigo == chave_estilo else 0
+            overlay_flutuante.definir_estilo_overlay(chave_estilo)
+            rotulo = dict(ESTILOS_OVERLAY).get(chave_estilo, chave_estilo)
+            overlay_flutuante.exibir_toast(
+                "Estilo das ondas atualizado",
+                rotulo,
+                tipo="info",
+                duracao_segundos=2.6,
+                chave_grupo="estilo_overlay",
+            )
+
+        return _ao_selecionar
+
+    def _criar_retorno_estilo_toast(self, chave_estilo: str):
+        """Gera callback para trocar o estilo da pilha de toasts."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"toast_style": chave_estilo})
+            for codigo, item in self._itens_estilo_toast.items():
+                item.state = 1 if codigo == chave_estilo else 0
+            overlay_flutuante.definir_estilo_toast(chave_estilo)
+            rotulo = dict(ESTILOS_TOAST).get(chave_estilo, chave_estilo)
+            overlay_flutuante.exibir_toast(
+                "Estilo de toast atualizado",
+                rotulo,
+                tipo="sucesso",
+                duracao_segundos=2.6,
+                chave_grupo="estilo_toast",
+            )
+
+        return _ao_selecionar
+
     def ao_exibir_toast_servico(
         self,
         titulo: str,
@@ -474,15 +552,21 @@ class AplicativoBandejaVoz(rumps.App):
         tipo: str = "info",
         duracao_segundos: float = 2.8,
         persistente: bool = False,
+        chave_grupo: Optional[str] = None,
     ) -> None:
-        """Encaminha pop-ups toast emitidos pelo serviço para o overlay nativo."""
+        """Encaminha pop-ups toast emitidos pelo serviço para a pilha nativa."""
         overlay_flutuante.exibir_toast(
             titulo=titulo,
             subtitulo=subtitulo,
             tipo=tipo,
             duracao_segundos=duracao_segundos,
             persistente=persistente,
+            chave_grupo=chave_grupo,
         )
+
+    def ao_ocultar_toast_servico(self, chave_grupo: Optional[str] = None) -> None:
+        """Encaminha fechamento suave de um toast específico pela chave de grupo."""
+        overlay_flutuante.ocultar_toast(chave_grupo=chave_grupo)
 
     def ao_solicitar_reinicio_automatico(self, motivo: str) -> None:
         """Executa reinício limpo automático quando falhas consecutivas persistem após auto-reparo."""

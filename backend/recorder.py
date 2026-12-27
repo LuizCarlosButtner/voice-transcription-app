@@ -324,6 +324,17 @@ class GravadorAudio:
         with self._trava:
             return list(self.bandas_voz)
 
+    def obter_faixas_voz(self) -> tuple[float, float, float]:
+        """Agrega as 13 bandas FFT em 3 faixas acústicas reais: `(grave, medio, agudo)`."""
+        with self._trava:
+            bandas = list(self.bandas_voz)
+        if not bandas:
+            return (0.0, 0.0, 0.0)
+        grave = float(max(bandas[0:4])) if len(bandas) >= 4 else float(bandas[0])
+        medio = float(max(bandas[4:9])) if len(bandas) >= 9 else grave
+        agudo = float(max(bandas[9:13])) if len(bandas) >= 13 else medio
+        return (grave, medio, agudo)
+
     def _obter_bordas_bandas_fft(self, tamanho_fft: int, taxa_amostragem: int) -> list[tuple[int, int]]:
         """Calcula e memoriza os índices das 13 bandas logarítmicas de voz (85 Hz a 4200 Hz)."""
         chave = (tamanho_fft, taxa_amostragem)
@@ -625,21 +636,21 @@ class GravadorAudio:
                     novo_piso = (self._piso_ruido * 0.94) + (rms * 0.06)
                     self._piso_ruido = max(60.0, min(500.0, novo_piso))
 
-                excesso_rms = max(0.0, rms - (self._piso_ruido * 1.15))
-                excesso_pico = max(0.0, pico - (self._piso_ruido * 2.1))
-                nivel_bruto = min(1.0, max(excesso_rms / 1900.0, excesso_pico / 4800.0))
+                excesso_rms = max(0.0, rms - (self._piso_ruido * 1.05))
+                excesso_pico = max(0.0, pico - (self._piso_ruido * 1.6))
+                nivel_bruto = min(1.0, max(excesso_rms / 950.0, excesso_pico / 2600.0))
 
-                # Envelope com ataque rápido e decaimento natural (zera no silêncio real)
+                # Envelope mais ágil e sensível para captar cada nuance da fala normal
                 if nivel_bruto > self.nivel_atual:
-                    self.nivel_atual = (self.nivel_atual * 0.32) + (nivel_bruto * 0.68)
+                    self.nivel_atual = (self.nivel_atual * 0.25) + (nivel_bruto * 0.75)
                 else:
-                    novo_nivel = (self.nivel_atual * 0.78) + (nivel_bruto * 0.22)
+                    novo_nivel = (self.nivel_atual * 0.74) + (nivel_bruto * 0.26)
                     self.nivel_atual = 0.0 if novo_nivel < 0.004 else novo_nivel
 
                 # Extração real do espectro de voz em 13 bandas logarítmicas (FFT)
                 if nivel_bruto <= 0.01:
                     self.bandas_voz = [
-                        0.0 if (valor * 0.65) < 0.008 else (valor * 0.65)
+                        0.0 if (valor * 0.62) < 0.008 else (valor * 0.62)
                         for valor in self.bandas_voz
                     ]
                 elif len(sinal) >= 64:
@@ -649,18 +660,18 @@ class GravadorAudio:
                     faixas = self._obter_bordas_bandas_fft(
                         tamanho_fft, int(self._taxa_captura_ativa or self.taxa_amostragem)
                     )
-                    divisor = max(1.0, float(tamanho_fft) * 260.0)
+                    divisor_base = max(1.0, float(tamanho_fft) * 110.0)
                     novas_bandas: list[float] = []
                     for idx, (ini, fim) in enumerate(faixas):
                         segmento = espectro[ini:fim]
                         mag = float(np.sqrt(np.mean(segmento * segmento))) if len(segmento) > 0 else 0.0
-                        # Normalização perceptual destacando voz humana
-                        alvo = min(1.0, (mag / divisor) ** 0.72)
-                        # Garante piso vinculado à energia real para não deixar bandas mortas em falas limpas
+                        # Compensação crescente para destacar médios e agudos da fala humana
+                        ganho_banda = 1.0 + (idx / float(max(1, NUMERO_BANDAS_VOZ - 1))) * 1.6
+                        alvo = min(1.0, ((mag * ganho_banda) / divisor_base) ** 0.60)
                         if idx == 0:
-                            alvo = max(alvo, nivel_bruto * 0.65)
+                            alvo = max(alvo, nivel_bruto * 0.72)
                         atual = self.bandas_voz[idx]
-                        suavizado = (atual * 0.38 + alvo * 0.62) if alvo > atual else (atual * 0.76 + alvo * 0.24)
+                        suavizado = (atual * 0.30 + alvo * 0.70) if alvo > atual else (atual * 0.72 + alvo * 0.28)
                         novas_bandas.append(0.0 if suavizado < 0.008 else min(1.0, suavizado))
                     self.bandas_voz = novas_bandas
                 else:

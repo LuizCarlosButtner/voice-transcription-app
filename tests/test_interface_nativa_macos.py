@@ -54,6 +54,17 @@ def _obter_alfa_pixel(bitmap, coord_x: int, coord_y: int) -> float:
     return float(cor.alphaComponent())
 
 
+def _obter_max_alfa_centro(bitmap, cx: int = 220, cy: int = 110, raio_x: int = 20, raio_y: int = 25) -> float:
+    """Retorna o maior alfa encontrado na região central (compatível com barras e curvas)."""
+    maior = 0.0
+    for px in range(cx - raio_x, cx + raio_x + 1, 2):
+        for py in range(cy - raio_y, cy + raio_y + 1, 2):
+            valor = _obter_alfa_pixel(bitmap, px, py)
+            if valor > maior:
+                maior = valor
+    return maior
+
+
 def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
     """Valida dimensões 440x220px e renderização das ondas brancas sem corte nas bordas."""
     import floating_overlay
@@ -71,13 +82,13 @@ def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
     assert visao is not None
     assert visao.isOpaque() is False
 
-    # 1. Modo 'listening': brilho intenso no centro (220, 110) e alfa 0.0 nas bordas
+    # 1. Modo 'listening': brilho intenso na região central e alfa 0.0 nas bordas
     visao.definir_modo_visual("listening")
     for _ in range(4):
         assert visao.atualizar_animacao(0.85) is True
 
     bitmap_ouvindo = _renderizar_visao_em_bitmap(visao, 440, 220)
-    assert _obter_alfa_pixel(bitmap_ouvindo, 220, 110) > 0.25
+    assert _obter_max_alfa_centro(bitmap_ouvindo) > 0.25
     assert _obter_alfa_pixel(bitmap_ouvindo, 0, 110) == 0.0
     assert _obter_alfa_pixel(bitmap_ouvindo, 439, 110) == 0.0
     assert _obter_alfa_pixel(bitmap_ouvindo, 220, 0) == 0.0
@@ -88,7 +99,7 @@ def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
     assert visao.atualizar_animacao(0.0) is True
 
     bitmap_processando = _renderizar_visao_em_bitmap(visao, 440, 220)
-    assert _obter_alfa_pixel(bitmap_processando, 220, 110) > 0.20
+    assert _obter_max_alfa_centro(bitmap_processando) > 0.20
     assert _obter_alfa_pixel(bitmap_processando, 0, 110) == 0.0
     assert _obter_alfa_pixel(bitmap_processando, 439, 110) == 0.0
 
@@ -96,7 +107,7 @@ def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
     visao.definir_modo_visual("idle")
     assert visao._modo_visual == "esvaindo"
     bitmap_esvaindo = _renderizar_visao_em_bitmap(visao, 440, 220)
-    assert _obter_alfa_pixel(bitmap_esvaindo, 220, 110) > 0.0
+    assert _obter_max_alfa_centro(bitmap_esvaindo) > 0.0
     assert _obter_alfa_pixel(bitmap_esvaindo, 0, 110) == 0.0
     assert _obter_alfa_pixel(bitmap_esvaindo, 439, 110) == 0.0
 
@@ -104,7 +115,7 @@ def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
     visao.forcar_ocultacao_imediata()
     assert visao.atualizar_animacao(0.0) is False
     bitmap_ocioso = _renderizar_visao_em_bitmap(visao, 440, 220)
-    assert _obter_alfa_pixel(bitmap_ocioso, 220, 110) == 0.0
+    assert _obter_max_alfa_centro(bitmap_ocioso) == 0.0
 
 
 def test_ciclo_vida_overlay_flutuante_nativo_encerra_threads(

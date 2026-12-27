@@ -16,6 +16,38 @@ ARQUIVO_BANCO_HISTORICO = DIRETORIO_BASE_APP / "history.db"
 MODOS_ACIONAMENTO_VALIDOS = ("hibrido", "segurar", "alternar")
 MODOS_BOLHA_RECUPERACAO_VALIDOS = ("sempre", "somente_falha", "desativada")
 ACOES_CLIQUE_BOLHA_VALIDAS = ("copiar", "colar_com_atraso")
+ESTILOS_OVERLAY_VALIDOS = (
+    "ondas_fluida",
+    "barras_wave",
+    "sanfona_fft",
+    "gemini_barras",
+    "capsula_superwhisper",
+)
+ESTILOS_TOAST_VALIDOS = (
+    "escadinha_gaveta",
+    "compacto_minimal",
+    "unico_classico",
+)
+
+
+def _normalizar_estilo_overlay(valor: Any) -> str:
+    """Normaliza o estilo visual do overlay flutuante para um valor canônico em PT-BR."""
+    if not isinstance(valor, str):
+        return "ondas_fluida"
+    texto = valor.strip().lower()
+    if texto in ESTILOS_OVERLAY_VALIDOS:
+        return texto
+    return "ondas_fluida"
+
+
+def _normalizar_estilo_toast(valor: Any) -> str:
+    """Normaliza o estilo de empilhamento e apresentação dos toasts nativos."""
+    if not isinstance(valor, str):
+        return "escadinha_gaveta"
+    texto = valor.strip().lower()
+    if texto in ESTILOS_TOAST_VALIDOS:
+        return texto
+    return "escadinha_gaveta"
 
 
 def _normalizar_modo_bolha_recuperacao(valor: Any) -> str:
@@ -117,6 +149,8 @@ class Configuracoes(BaseModel):
         default=40, alias="recovery_bubble_seconds"
     )
     exibir_toasts_nativos: bool = Field(default=True, alias="native_toasts_enabled")
+    estilo_overlay: str = Field(default="ondas_fluida", alias="overlay_style")
+    estilo_toast: str = Field(default="escadinha_gaveta", alias="toast_style")
     auto_reiniciar_apos_erros: int = Field(
         default=3, alias="auto_restart_error_threshold"
     )
@@ -171,6 +205,24 @@ class Configuracoes(BaseModel):
         elif "recovery_bubble_click_action" in copia_dados:
             copia_dados["recovery_bubble_click_action"] = _normalizar_acao_clique_bolha(
                 copia_dados["recovery_bubble_click_action"]
+            )
+
+        if "estilo_overlay" in copia_dados:
+            copia_dados["estilo_overlay"] = _normalizar_estilo_overlay(
+                copia_dados["estilo_overlay"]
+            )
+        elif "overlay_style" in copia_dados:
+            copia_dados["overlay_style"] = _normalizar_estilo_overlay(
+                copia_dados["overlay_style"]
+            )
+
+        if "estilo_toast" in copia_dados:
+            copia_dados["estilo_toast"] = _normalizar_estilo_toast(
+                copia_dados["estilo_toast"]
+            )
+        elif "toast_style" in copia_dados:
+            copia_dados["toast_style"] = _normalizar_estilo_toast(
+                copia_dados["toast_style"]
             )
 
         return copia_dados
@@ -228,6 +280,8 @@ class Configuracoes(BaseModel):
             "recovery_bubble_click_action": self.acao_clique_bolha,
             "recovery_bubble_seconds": self.duracao_bolha_recuperacao_segundos,
             "native_toasts_enabled": self.exibir_toasts_nativos,
+            "overlay_style": self.estilo_overlay,
+            "toast_style": self.estilo_toast,
             "auto_restart_error_threshold": self.auto_reiniciar_apos_erros,
             "host": self.endereco_host,
             "port": self.porta,

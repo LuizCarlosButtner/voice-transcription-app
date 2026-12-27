@@ -485,6 +485,117 @@ kbd {
   color: var(--texto-suave);
 }
 
+/* Galeria visual de estilos de ondas e toasts */
+.galeria-estilos-onda {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.cartao-estilo-onda,
+.cartao-estilo-toast {
+  background: var(--superficie-2);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio-sm);
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cartao-estilo-onda:hover,
+.cartao-estilo-toast:hover {
+  background: var(--superficie-hover);
+  border-color: var(--borda-forte);
+}
+
+.cartao-estilo-onda.ativo,
+.cartao-estilo-toast.ativo {
+  border-color: #f8fafc;
+  box-shadow: 0 0 0 1px rgba(248, 250, 252, 0.35);
+}
+
+.preview-onda-canvas {
+  width: 100%;
+  height: 58px;
+  background: #0b0c0f;
+  border-radius: 6px;
+  display: block;
+}
+
+.cartao-estilo-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cartao-estilo-info strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--texto-primario);
+}
+
+.cartao-estilo-info span {
+  font-size: 11px;
+  color: var(--texto-secundario);
+  line-height: 1.3;
+}
+
+.galeria-estilos-toast {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.preview-toast-palco {
+  background: #0b0c0f;
+  border-radius: 6px;
+  padding: 8px;
+  min-height: 78px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.mini-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #f8fafc;
+  background: rgba(24, 27, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  padding: 4px 8px;
+  width: 132px;
+}
+
+.mini-toast.mini-pill {
+  border-radius: 99px;
+  padding: 3px 9px;
+  font-size: 9.5px;
+}
+
+.mini-toast.mini-t2 { opacity: 0.85; transform: translateX(-4px); }
+.mini-toast.mini-t3 { opacity: 0.68; transform: translateX(-8px); }
+
+.mini-toast i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.mini-toast .dot-b { background: #ffffff; }
+.mini-toast .dot-w { background: #f59e0b; }
+.mini-toast .dot-g { background: #10b981; }
+
 /* Cascata STT */
 .cascata-grade {
   display: grid;
@@ -1059,7 +1170,7 @@ kbd {
   .sidebar-nav { flex-direction: row; flex-wrap: wrap; }
   .tab-btn { width: auto; }
   .palco-principal { padding: 20px 18px 48px; }
-  .metrics-strip, .cascata-grade, .grade-modos-acionamento, .tones-grid, .opcoes-radio-modo, .about-grid, .form-row, .form-row-3 {
+  .metrics-strip, .cascata-grade, .galeria-estilos-toast, .grade-modos-acionamento, .tones-grid, .opcoes-radio-modo, .about-grid, .form-row, .form-row-3 {
     grid-template-columns: 1fr;
   }
 }

@@ -79,6 +79,7 @@ def test_overlay_efeito_sanfona_recolhe_no_silencio_e_expande_com_voz():
     visao = floating_overlay.VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(
         NSMakeRect(0.0, 0.0, 440.0, 220.0)
     )
+    visao.definir_estilo("sanfona_fft")
     visao.definir_modo_visual("listening")
 
     # 1. Silêncio absoluto: barras laterais (x=90 e x=350) devem estar invisíveis

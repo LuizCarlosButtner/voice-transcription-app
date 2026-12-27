@@ -69,7 +69,8 @@ class ServicoVoz:
     ) -> None:
         self.ao_mudar_status = ao_mudar_status
         self.ao_concluir_transcricao: Optional[Callable[[str, bool], None]] = None
-        self.ao_exibir_toast: Optional[Callable[[str, str, str, float, bool], None]] = None
+        self.ao_exibir_toast: Optional[Callable[..., None]] = None
+        self.ao_ocultar_toast: Optional[Callable[[Optional[str]], None]] = None
         self.ao_solicitar_reinicio: Optional[Callable[[str], None]] = None
         self._observadores_status: list[Callable[[str, Optional[str]], None]] = []
         self._ultimo_texto_transcrito: str = ""
@@ -196,14 +197,29 @@ class ServicoVoz:
         tipo: str = "info",
         duracao_segundos: float = 2.8,
         persistente: bool = False,
+        chave_grupo: Optional[str] = None,
     ) -> None:
-        """Dispara notificação toast nativa caso habilitada nas configurações."""
+        """Dispara notificação toast nativa em pilha caso habilitada nas configurações."""
         if not bool(getattr(obter_configuracoes(), "exibir_toasts_nativos", True)):
             return
         if self.ao_exibir_toast is None:
             return
         try:
-            self.ao_exibir_toast(titulo, subtitulo, tipo, duracao_segundos, persistente)
+            self.ao_exibir_toast(titulo, subtitulo, tipo, duracao_segundos, persistente, chave_grupo)
+        except TypeError:
+            try:
+                self.ao_exibir_toast(titulo, subtitulo, tipo, duracao_segundos, persistente)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _ocultar_toast(self, chave_grupo: Optional[str] = None) -> None:
+        """Solicita fechamento suave de um toast específico pelo seu `chave_grupo`."""
+        if self.ao_ocultar_toast is None:
+            return
+        try:
+            self.ao_ocultar_toast(chave_grupo)
         except Exception:
             pass
 
@@ -583,7 +599,8 @@ class ServicoVoz:
                 "Gravando áudio",
                 f"{nome_app_destino} · {pendentes_fila} na fila",
                 tipo="gravando",
-                duracao_segundos=2.8,
+                duracao_segundos=3.0,
+                chave_grupo="gravando",
             )
         else:
             self._definir_status("listening", f"Gravando para {nome_app_destino}...")
@@ -591,7 +608,8 @@ class ServicoVoz:
                 "Gravando áudio",
                 f"Destino: {nome_app_destino}",
                 tipo="gravando",
-                duracao_segundos=2.8,
+                duracao_segundos=3.0,
+                chave_grupo="gravando",
             )
 
     def _garantir_trabalhador_fila(self) -> None:
@@ -640,14 +658,24 @@ class ServicoVoz:
                         self._fila_transcricoes.task_done()
 
                         if self._esta_gravando:
-                            pass
+                            if restantes == 0:
+                                self._ocultar_toast("transcrevendo")
                         elif restantes > 0:
                             self._definir_status(
                                 "processing",
                                 f"Transcrevendo fila ({restantes} restante(s))...",
                             )
-                        elif self._estado_atual == "processing":
-                            self._definir_status("idle", "Concluído")
+                            self._emitir_toast(
+                                f"Na fila ({restantes} áudio(s))",
+                                "Processando próxima gravação...",
+                                tipo="transcrevendo",
+                                persistente=True,
+                                chave_grupo="transcrevendo",
+                            )
+                        else:
+                            self._ocultar_toast("transcrevendo")
+                            if self._estado_atual == "processing":
+                                self._definir_status("idle", "Concluído")
 
             self._thread_trabalhador_fila = threading.Thread(
                 target=_laco_fila,
@@ -730,9 +758,10 @@ class ServicoVoz:
         self._definir_status("processing", detalhe_fila)
         self._emitir_toast(
             "Transcrevendo áudio..." if total_fila == 1 else f"Na fila ({total_fila} áudios)",
-            "Pode apertar Option para gravar outro" if total_fila >= 1 else "Processando fala",
+            "Pode apertar Option para gravar outro",
             tipo="transcrevendo",
             persistente=True,
+            chave_grupo="transcrevendo",
         )
 
     async def _processar_fluxo_completo(
@@ -757,6 +786,7 @@ class ServicoVoz:
                 subtitulo,
                 tipo="transcrevendo",
                 persistente=True,
+                chave_grupo="transcrevendo",
             )
 
         try:
@@ -923,7 +953,8 @@ class ServicoVoz:
                     "Texto inserido",
                     f"Motor: {_rotular_provedor(provedor_usado)}",
                     tipo="sucesso",
-                    duracao_segundos=2.4,
+                    duracao_segundos=3.0,
+                    chave_grupo=f"concluido_{id_registro}",
                 )
             else:
                 gerenciador_historico.marcar_escrito_nao_enviado(
@@ -944,7 +975,8 @@ class ServicoVoz:
                     "Copiado para Cmd+V",
                     "Nenhum campo focado — bolha ativa por 40s",
                     tipo="aviso",
-                    duracao_segundos=3.5,
+                    duracao_segundos=3.8,
+                    chave_grupo=f"concluido_{id_registro}",
                 )
 
             self._notificar_conclusao_transcricao(
@@ -1165,6 +1197,12 @@ class ServicoVoz:
             if hasattr(gravador, "obter_bandas_voz")
             else [0.0] * 13
         )
+        grave, medio, agudo = (
+            gravador.obter_faixas_voz()
+            if hasattr(gravador, "obter_faixas_voz")
+            else (0.0, 0.0, 0.0)
+        )
+        cfg = obter_configuracoes()
         return {
             "estado": self._estado_atual,
             "detalhe": self._detalhe_atual,
@@ -1174,6 +1212,9 @@ class ServicoVoz:
             "modo_atual": self.modo_atual,
             "nivel_voz": float(gravador.nivel_atual),
             "bandas_voz": bandas,
+            "faixas_voz": {"grave": grave, "medio": medio, "agudo": agudo},
+            "overlay_style": cfg.estilo_overlay,
+            "toast_style": cfg.estilo_toast,
             "escuta_ativa": self.escuta_ativa,
             "erros_consecutivos": self._erros_consecutivos,
             "provedor_ativo_efetivo": transcritor.obter_ultimo_provedor_utilizado(),

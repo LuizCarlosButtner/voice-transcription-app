@@ -37,6 +37,7 @@ def test_overlay_ondas_brancas_puras_gemini_sem_borda_e_toast_nativo():
     visao = floating_overlay.VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(
         NSMakeRect(0.0, 0.0, 440.0, 220.0)
     )
+    visao.definir_estilo("sanfona_fft")
     visao.definir_modo_visual("listening")
     bandas_altas = [0.9] * 13
     for _ in range(5):
@@ -55,23 +56,88 @@ def test_overlay_ondas_brancas_puras_gemini_sem_borda_e_toast_nativo():
     for px, py in ((0, 110), (439, 110), (220, 0), (220, 219)):
         assert float(bitmap.colorAtX_y_(px, py).alphaComponent()) == 0.0
 
-    # Toast nativo no canto superior direito
+    # Toast nativo em pilha/escadinha no canto superior direito
     import time
 
     visao_toast = floating_overlay.VisaoToastNotificacao.alloc().initWithFrame_(
-        NSMakeRect(0.0, 0.0, floating_overlay.LARGURA_TOAST, floating_overlay.ALTURA_TOAST)
+        NSMakeRect(0.0, 0.0, floating_overlay.LARGURA_TOAST, floating_overlay.ALTURA_PILHA_TOASTS)
     )
-    visao_toast.exibir("Gravando áudio", "Destino: Chrome", tipo="gravando", duracao_segundos=2.8)
-    visao_toast._instante_inicio = time.monotonic() - 0.5
+    visao_toast.exibir(
+        "Gravando áudio",
+        "Destino: Chrome",
+        tipo="gravando",
+        duracao_segundos=2.8,
+        chave_grupo="gravando",
+    )
+    visao_toast._itens[0]["instante_criacao"] = time.monotonic() - 0.5
+    visao_toast._itens[0]["deslocamento_x"] = 0.0
     assert visao_toast.atualizar_animacao() is True
     bmp_toast = _renderizar_offscreen(
-        visao_toast, int(floating_overlay.LARGURA_TOAST), int(floating_overlay.ALTURA_TOAST)
+        visao_toast, int(floating_overlay.LARGURA_TOAST), int(floating_overlay.ALTURA_PILHA_TOASTS)
     )
+    # Cartão mais recente fica no topo da pilha (y=28 na origem superior do bitmap)
     assert float(bmp_toast.colorAtX_y_(140, 28).alphaComponent()) > 0.6
-    # Bolha posicionada abaixo do slot do toast para evitar sobreposição
+    # Bolha posicionada à esquerda da pilha de toasts para evitar sobreposição
     quadro_toast = floating_overlay._obter_quadro_toast()
     quadro_bolha = floating_overlay._obter_quadro_bolha_recuperacao()
-    assert float(quadro_bolha.origin.y + quadro_bolha.size.height) < float(quadro_toast.origin.y)
+    assert float(quadro_bolha.origin.x + quadro_bolha.size.width) < float(quadro_toast.origin.x)
+
+
+def test_cinco_estilos_overlay_sem_corte_nas_bordas():
+    """Garante que os 5 estilos de ondas desenham no centro e mantêm bordas 100% transparentes."""
+    import config
+    import floating_overlay
+
+    bandas_ativas = [0.85, 0.80, 0.72, 0.68, 0.62, 0.58, 0.55, 0.52, 0.48, 0.45, 0.42, 0.38, 0.35]
+    for estilo in config.ESTILOS_OVERLAY_VALIDOS:
+        visao = floating_overlay.VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(
+            NSMakeRect(0.0, 0.0, 440.0, 220.0)
+        )
+        visao.definir_estilo(estilo)
+        visao.definir_modo_visual("listening")
+        for _ in range(10):
+            assert visao.atualizar_animacao(0.88, bandas_ativas) is True
+        bmp = _renderizar_offscreen(visao, 440, 220)
+        # Área central visível (cobre estilos com curvas/barras/cápsula)
+        centro_visivel = any(
+            float(bmp.colorAtX_y_(px, py).alphaComponent()) > 0.25
+            for px in range(210, 231)
+            for py in range(100, 121)
+        )
+        assert centro_visivel is True, f"Estilo '{estilo}' não renderizou pixels visíveis no centro"
+        for bx, by in ((0, 110), (439, 110), (220, 0), (220, 219)):
+            assert float(bmp.colorAtX_y_(bx, by).alphaComponent()) == 0.0, f"Corte na borda em '{estilo}'"
+
+
+def test_pilha_escadinha_toasts_empilha_atualiza_e_respeita_unico_classico():
+    """Valida empilhamento de 3 chaves, atualização in-place por chave e modo único clássico."""
+    import floating_overlay
+
+    visao = floating_overlay.VisaoToastNotificacao.alloc().initWithFrame_(
+        NSMakeRect(0.0, 0.0, floating_overlay.LARGURA_TOAST, floating_overlay.ALTURA_PILHA_TOASTS)
+    )
+    visao.definir_estilo("escadinha_gaveta")
+    visao.exibir("Gravando áudio", "Destino: Chrome", tipo="gravando", chave_grupo="gravando")
+    visao.exibir("Transcrevendo...", "Fatia 1/3", tipo="transcrevendo", persistente=True, chave_grupo="transcrevendo")
+    visao.exibir("Texto inserido", "Ok", tipo="sucesso", chave_grupo="concluido_1")
+    assert visao.quantidade_ativos() == 3
+
+    # Mesma chave_grupo atualiza no lugar sem duplicar nem derrubar os demais
+    visao.exibir("Transcrevendo...", "Fatia 2/3", tipo="transcrevendo", persistente=True, chave_grupo="transcrevendo")
+    assert visao.quantidade_ativos() == 3
+    item_trans = next(it for it in visao._itens if it["chave_grupo"] == "transcrevendo")
+    assert item_trans["subtitulo"] == "Fatia 2/3"
+
+    # Fechar uma chave específica inicia saída apenas dela
+    visao.iniciar_saida("transcrevendo")
+    assert visao.quantidade_ativos() == 2
+
+    # Modo único clássico mantém apenas 1 toast visível
+    visao.ocultar_imediato()
+    visao.definir_estilo("unico_classico")
+    visao.exibir("Primeiro", "", tipo="info", chave_grupo="a")
+    visao.exibir("Segundo", "", tipo="info", chave_grupo="b")
+    assert visao.quantidade_ativos() == 1
 
 
 def test_bateria_auto_reparo_reexecuta_apos_falha_reparavel(monkeypatch: pytest.MonkeyPatch):

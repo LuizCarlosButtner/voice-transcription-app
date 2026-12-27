@@ -157,6 +157,90 @@
           </div>
         </div>
 
+        <!-- Aparência: 5 estilos de ondas e 3 estilos de toast com prévia visual -->
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Estilo das ondas</h3>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-overlay-tela">Prévia na tela</button>
+          </div>
+          <div class="galeria-estilos-onda" id="seletor-estilo-overlay">
+            <button type="button" class="cartao-estilo-onda ativo" data-estilo="ondas_fluida" aria-pressed="true">
+              <canvas class="preview-onda-canvas" data-estilo="ondas_fluida" width="180" height="58" aria-hidden="true"></canvas>
+              <div class="cartao-estilo-info">
+                <strong>Ondas separadas</strong>
+                <span>Grave, médio e agudo independentes</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-onda" data-estilo="barras_wave" aria-pressed="false">
+              <canvas class="preview-onda-canvas" data-estilo="barras_wave" width="180" height="58" aria-hidden="true"></canvas>
+              <div class="cartao-estilo-info">
+                <strong>Barras em wave</strong>
+                <span>Onda fluida modulada pela voz</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-onda" data-estilo="sanfona_fft" aria-pressed="false">
+              <canvas class="preview-onda-canvas" data-estilo="sanfona_fft" width="180" height="58" aria-hidden="true"></canvas>
+              <div class="cartao-estilo-info">
+                <strong>Sanfona lateral</strong>
+                <span>25 barras abrindo para os lados</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-onda" data-estilo="gemini_barras" aria-pressed="false">
+              <canvas class="preview-onda-canvas" data-estilo="gemini_barras" width="180" height="58" aria-hidden="true"></canvas>
+              <div class="cartao-estilo-info">
+                <strong>Gemini minimal</strong>
+                <span>13 barras brancas em arco</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-onda" data-estilo="capsula_superwhisper" aria-pressed="false">
+              <canvas class="preview-onda-canvas" data-estilo="capsula_superwhisper" width="180" height="58" aria-hidden="true"></canvas>
+              <div class="cartao-estilo-info">
+                <strong>Cápsula clássica</strong>
+                <span>Fundo escuro com LED e barras</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Estilo dos toasts</h3>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-toasts-tela">Testar escadinha na tela</button>
+          </div>
+          <div class="galeria-estilos-toast" id="seletor-estilo-toast">
+            <button type="button" class="cartao-estilo-toast ativo" data-toast-estilo="escadinha_gaveta" aria-pressed="true">
+              <div class="preview-toast-palco palco-escadinha" aria-hidden="true">
+                <div class="mini-toast mini-t1"><i class="dot-b"></i>Gravando áudio</div>
+                <div class="mini-toast mini-t2"><i class="dot-w"></i>Transcrevendo...</div>
+                <div class="mini-toast mini-t3"><i class="dot-g"></i>Texto inserido</div>
+              </div>
+              <div class="cartao-estilo-info">
+                <strong>Escadinha em gaveta</strong>
+                <span>Desliza da direita e empilha sem sobrescrever</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-toast" data-toast-estilo="compacto_minimal" aria-pressed="false">
+              <div class="preview-toast-palco palco-compacto" aria-hidden="true">
+                <div class="mini-toast mini-pill"><i class="dot-b"></i>Gravando · Chrome</div>
+                <div class="mini-toast mini-pill"><i class="dot-g"></i>Inserido · Groq</div>
+              </div>
+              <div class="cartao-estilo-info">
+                <strong>Pílulas compactas</strong>
+                <span>Mais fino e discreto, também empilhado</span>
+              </div>
+            </button>
+            <button type="button" class="cartao-estilo-toast" data-toast-estilo="unico_classico" aria-pressed="false">
+              <div class="preview-toast-palco palco-unico" aria-hidden="true">
+                <div class="mini-toast mini-t1"><i class="dot-g"></i>Texto inserido</div>
+              </div>
+              <div class="cartao-estilo-info">
+                <strong>Toast único</strong>
+                <span>Apenas 1 notificação por vez</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
         <!-- Cascata resumida no estúdio -->
         <div class="painel-secao">
           <div class="secao-cabecalho">

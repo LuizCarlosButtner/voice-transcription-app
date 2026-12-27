@@ -66,6 +66,8 @@ let aberturaSanfonaCanvas = 0;
 let bandasSuavizadasCanvas = new Array(13).fill(0);
 let modoVisualCanvas = "idle";
 let estavaAtivoNoDaemon = false;
+let estiloOverlayAtivo = "ondas_fluida";
+let estiloToastAtivo = "escadinha_gaveta";
 
 // Referências DOM
 const textoStatusDaemon = document.getElementById("daemon-status-text");
@@ -95,6 +97,10 @@ const resumoFatiasLabel = document.getElementById("resumo-fatias-label");
 
 const indicadorModoEstudio = document.getElementById("mode-indicator-badge");
 const seletorModoEstudio = document.getElementById("seletor-modo-estudio");
+const seletorEstiloOverlay = document.getElementById("seletor-estilo-overlay");
+const seletorEstiloToast = document.getElementById("seletor-estilo-toast");
+const botaoTestarOverlayTela = document.getElementById("btn-testar-overlay-tela");
+const botaoTestarToastsTela = document.getElementById("btn-testar-toasts-tela");
 const gradeTons = document.getElementById("tones-selector-grid");
 const alternadorTraducaoIngles = document.getElementById("toggle-translate-en");
 const textoStatusTraducao = document.getElementById("translate-status-text");
@@ -185,6 +191,42 @@ function configurarOuvintesEventos() {
   seletorModoEstudio?.addEventListener("click", (evento) => {
     const cartao = evento.target.closest(".cartao-modo-acionamento");
     if (cartao?.dataset.modo) atualizarModoAcionamentoRapido(cartao.dataset.modo);
+  });
+
+  seletorEstiloOverlay?.addEventListener("click", (evento) => {
+    const cartao = evento.target.closest(".cartao-estilo-onda");
+    if (cartao?.dataset.estilo) atualizarEstiloOverlay(cartao.dataset.estilo);
+  });
+
+  seletorEstiloToast?.addEventListener("click", (evento) => {
+    const cartao = evento.target.closest(".cartao-estilo-toast");
+    if (cartao?.dataset.toastEstilo) atualizarEstiloToast(cartao.dataset.toastEstilo);
+  });
+
+  botaoTestarOverlayTela?.addEventListener("click", async () => {
+    try {
+      await fetch(`${BASE_API}/visual/testar-overlay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ overlay_style: estiloOverlayAtivo }),
+      });
+      exibirNotificacao("Prévia das ondas exibida na base da tela.", "info");
+    } catch (erro) {
+      exibirNotificacao(`Erro na prévia: ${erro.message}`, "erro");
+    }
+  });
+
+  botaoTestarToastsTela?.addEventListener("click", async () => {
+    try {
+      await fetch(`${BASE_API}/visual/testar-toasts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ toast_style: estiloToastAtivo }),
+      });
+      exibirNotificacao("Escadinha de 3 toasts disparada no canto superior direito.", "sucesso");
+    } catch (erro) {
+      exibirNotificacao(`Erro no teste de toasts: ${erro.message}`, "erro");
+    }
   });
 
   gradeTons?.addEventListener("click", (evento) => {
@@ -486,6 +528,55 @@ async function atualizarModoAcionamentoRapido(novoModo) {
   }
 }
 
+async function atualizarEstiloOverlay(novoEstilo) {
+  try {
+    const resposta = await fetch(`${BASE_API}/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overlay_style: novoEstilo }),
+    });
+    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+    const dados = await resposta.json();
+    estiloOverlayAtivo = dados.overlay_style || novoEstilo;
+    sincronizarSeletoresVisuais(estiloOverlayAtivo, estiloToastAtivo);
+    exibirNotificacao("Estilo das ondas atualizado.", "sucesso");
+  } catch (erro) {
+    exibirNotificacao(`Erro ao atualizar ondas: ${erro.message}`, "erro");
+  }
+}
+
+async function atualizarEstiloToast(novoEstilo) {
+  try {
+    const resposta = await fetch(`${BASE_API}/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ toast_style: novoEstilo }),
+    });
+    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+    const dados = await resposta.json();
+    estiloToastAtivo = dados.toast_style || novoEstilo;
+    sincronizarSeletoresVisuais(estiloOverlayAtivo, estiloToastAtivo);
+    exibirNotificacao("Estilo dos toasts atualizado.", "sucesso");
+  } catch (erro) {
+    exibirNotificacao(`Erro ao atualizar toasts: ${erro.message}`, "erro");
+  }
+}
+
+function sincronizarSeletoresVisuais(estOnda, estToast) {
+  if (estOnda) estiloOverlayAtivo = estOnda;
+  if (estToast) estiloToastAtivo = estToast;
+  seletorEstiloOverlay?.querySelectorAll(".cartao-estilo-onda").forEach((c) => {
+    const ativo = c.dataset.estilo === estiloOverlayAtivo;
+    c.classList.toggle("ativo", ativo);
+    c.setAttribute("aria-pressed", ativo ? "true" : "false");
+  });
+  seletorEstiloToast?.querySelectorAll(".cartao-estilo-toast").forEach((c) => {
+    const ativo = c.dataset.toastEstilo === estiloToastAtivo;
+    c.classList.toggle("ativo", ativo);
+    c.setAttribute("aria-pressed", ativo ? "true" : "false");
+  });
+}
+
 async function atualizarTomVoz(chaveTom) {
   try {
     const resposta = await fetch(`${BASE_API}/settings`, {
@@ -665,6 +756,7 @@ function atualizarInterfaceStatus(dados) {
 
   const modoAtivo = dados.modo_acionamento || (dados.toggle_mode ? "alternar" : "hibrido");
   sincronizarSeletoresModoAcionamento(modoAtivo);
+  sincronizarSeletoresVisuais(dados.overlay_style || "ondas_fluida", dados.toast_style || "escadinha_gaveta");
 
   if (resumoFatiasLabel) {
     const seg = dados.chunk_seconds || 30;
@@ -1054,10 +1146,141 @@ function redimensionarCanvasAltaDefinicao() {
   canvasVisualizador.height = Math.round(altura * dpr);
 }
 
+function desenharEstiloOnda(ctx, largura, altura, tempo, estilo, nivel, bandas) {
+  ctx.clearRect(0, 0, largura, altura);
+  const centroY = altura / 2;
+
+  if (estilo === "ondas_fluida") {
+    const grave = Math.max(nivel * 0.45, ...(bandas.slice(0, 4)));
+    const medio = Math.max(nivel * 0.35, ...(bandas.slice(4, 9)));
+    const agudo = Math.max(nivel * 0.25, ...(bandas.slice(9, 13)));
+    const camadas = [
+      { e: grave, f: 2.1, v: 5.5, p: 0, w: Math.max(1.8, altura * 0.025), a: 0.96 },
+      { e: medio, f: 3.7, v: -7.5, p: 1.3, w: Math.max(1.3, altura * 0.017), a: 0.72 },
+      { e: agudo, f: 6.0, v: 10.2, p: 2.5, w: Math.max(0.9, altura * 0.011), a: 0.48 },
+    ];
+    const larUtil = largura * 0.88;
+    const iniX = (largura - larUtil) / 2;
+    ctx.lineCap = "round";
+    camadas.forEach((c) => {
+      const amp = 2 + (altura * 0.36) * Math.pow(Math.min(1, c.e), 0.78);
+      ctx.strokeStyle = `rgba(255,255,255,${(c.a * (0.55 + 0.45 * c.e)).toFixed(3)})`;
+      ctx.lineWidth = c.w;
+      ctx.beginPath();
+      for (let k = 0; k <= 64; k += 1) {
+        const t = k / 64;
+        const env = Math.pow(Math.sin(Math.PI * t), 1.5);
+        const x = iniX + t * larUtil;
+        const y = centroY + Math.sin(t * c.f * Math.PI * 2 - tempo * c.v + c.p) * amp * env;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    });
+    return;
+  }
+
+  if (estilo === "barras_wave") {
+    const n = 19;
+    const lar = Math.max(2.6, largura * 0.011);
+    const esp = Math.max(3.5, largura * 0.018);
+    const iniX = (largura - (n * lar + (n - 1) * esp)) / 2;
+    for (let i = 0; i < n; i += 1) {
+      const d = Math.abs(i - (n - 1) / 2) / ((n - 1) / 2);
+      const env = Math.max(0.22, 1 - Math.pow(d, 1.35) * 0.72);
+      const onda = 0.5 + 0.5 * Math.sin(tempo * 5.2 - i * 0.52);
+      const e = Math.max(nivel * 0.65, bandas[Math.min(12, Math.round(d * 12))] || 0);
+      const alt = Math.max(4, altura * 0.08 + altura * 0.72 * (0.2 + 0.8 * e) * (0.45 + 0.55 * onda) * env);
+      ctx.fillStyle = `rgba(255,255,255,${(0.55 + 0.45 * Math.max(e, onda * 0.6)).toFixed(3)})`;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+      else ctx.rect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (estilo === "gemini_barras") {
+    const n = 13;
+    const lar = Math.max(3, largura * 0.014);
+    const esp = Math.max(4, largura * 0.02);
+    const iniX = (largura - (n * lar + (n - 1) * esp)) / 2;
+    for (let i = 0; i < n; i += 1) {
+      const d = Math.abs(i - 6) / 6;
+      const env = Math.max(0.24, 1 - Math.pow(d, 1.3) * 0.68);
+      const onda = 0.5 + 0.5 * Math.sin(tempo * 4.8 - i * 0.6);
+      const alt = Math.max(5, altura * 0.1 + altura * 0.68 * Math.max(0.18, nivel) * (0.55 + 0.45 * onda) * env);
+      ctx.fillStyle = `rgba(255,255,255,${(0.6 + 0.4 * env).toFixed(3)})`;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+      else ctx.rect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (estilo === "capsula_superwhisper") {
+    const capW = Math.min(largura * 0.72, 220);
+    const capH = Math.min(altura * 0.62, 54);
+    const cx = (largura - capW) / 2;
+    const cy = (altura - capH) / 2;
+    ctx.fillStyle = "rgba(18, 20, 26, 0.94)";
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(cx, cy, capW, capH, capH / 2);
+    else ctx.rect(cx, cy, capW, capH);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(cx + capH * 0.42, centroY, Math.max(3.5, capH * 0.11), 0, Math.PI * 2);
+    ctx.fill();
+    const n = 11;
+    const lar = Math.max(2.5, capW * 0.022);
+    const esp = Math.max(3, capW * 0.024);
+    const startX = cx + capH * 0.85;
+    for (let i = 0; i < n; i += 1) {
+      const onda = 0.5 + 0.5 * Math.sin(tempo * 7.2 - i * 0.7);
+      const alt = Math.max(4, capH * 0.18 + capH * 0.52 * Math.max(0.25, nivel) * onda);
+      ctx.fillStyle = `rgba(255,255,255,${(0.65 + 0.35 * onda).toFixed(3)})`;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(startX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+      else ctx.rect(startX + i * (lar + esp), centroY - alt / 2, lar, alt);
+      ctx.fill();
+    }
+    return;
+  }
+
+  // Padrão alternativo: sanfona_fft
+  const n = 25;
+  const meio = 12;
+  const lar = Math.max(2.2, largura * 0.01);
+  const abr = Math.min(1, nivel * 1.35);
+  const esp = Math.max(2.2, (largura * 0.01) + (largura * 0.012) * abr);
+  const iniX = (largura - (n * lar + (n - 1) * esp)) / 2;
+  const raio = 0.17 + 0.83 * abr;
+  for (let i = 0; i < n; i += 1) {
+    const di = Math.abs(i - meio);
+    const dn = di / meio;
+    const peso = dn <= raio ? 1 : Math.max(0, 1 - (dn - raio) / 0.14);
+    if (peso <= 0.01) continue;
+    const bReal = bandas[di] || nivel * (1 - dn * 0.5);
+    const alt = Math.max(3, (6 + altura * 0.68 * Math.pow(bReal, 0.8) * Math.max(0.24, 1 - dn * 0.6)) * peso);
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, (0.38 + 0.62 * bReal) * peso).toFixed(3)})`;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+    else ctx.rect(iniX + i * (lar + esp), centroY - alt / 2, lar, alt);
+    ctx.fill();
+  }
+}
+
 function iniciarMotorOndasBrancas() {
   if (!canvasVisualizador) return;
   const ctx = canvasVisualizador.getContext("2d");
   if (!ctx) return;
+
+  const miniPreviews = Array.from(document.querySelectorAll(".preview-onda-canvas"));
 
   const desenhar = (tempoMs) => {
     const tempo = tempoMs * 0.001;
@@ -1066,7 +1289,6 @@ function iniciarMotorOndasBrancas() {
     const altura = canvasVisualizador.height / dpr;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, largura, altura);
 
     let nivelAlvo = 0;
     const bandasAlvo = new Array(13).fill(0);
@@ -1080,106 +1302,47 @@ function iniciarMotorOndasBrancas() {
         for (let k = 0; k < passo; k += 1) {
           acc += bufferDominioTempo[Math.min(bufferDominioTempo.length - 1, b * passo + k)] || 0;
         }
-        const val = Math.min(1, Math.max(0, (acc / passo - 22) / 170));
+        const val = Math.min(1, Math.max(0, (acc / passo - 18) / 145));
         bandasAlvo[b] = val;
         soma += val;
       }
-      nivelAlvo = Math.min(1, (soma / 13) * 1.45);
+      nivelAlvo = Math.min(1, (soma / 13) * 1.6);
     } else if (modoVisualCanvas === "listening") {
-      nivelAlvo = Math.min(1, Math.max(0, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.55));
+      nivelAlvo = Math.min(1, Math.max(0, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.6));
       const remotas = estadoPainel.estadoDaemon.bandas_voz;
       if (Array.isArray(remotas) && remotas.length > 0) {
         for (let b = 0; b < 13; b += 1) {
           bandasAlvo[b] = Math.min(1, Math.max(0, Number(remotas[Math.min(b, remotas.length - 1)] || 0)));
         }
-      } else {
-        for (let b = 0; b < 13; b += 1) {
-          bandasAlvo[b] = Math.max(0, nivelAlvo * (1 - b * 0.055));
-        }
       }
+    } else if (modoVisualCanvas === "processing") {
+      nivelAlvo = 0.48;
+      for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.35 + 0.25 * Math.sin(tempo * 4 - b * 0.5);
+    } else {
+      nivelAlvo = 0.14;
+      for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.10 + 0.08 * (0.5 + 0.5 * Math.sin(tempo * 2.1 - b * 0.4));
     }
 
     const fatorNivel = nivelAlvo > nivelVisualSuavizado ? 0.45 : 0.18;
     nivelVisualSuavizado += (nivelAlvo - nivelVisualSuavizado) * fatorNivel;
-    if (nivelVisualSuavizado < 0.004) nivelVisualSuavizado = 0;
-
-    const aberturaAlvo = modoVisualCanvas === "listening" ? Math.min(1, nivelVisualSuavizado * 1.4) : 0;
-    const fatorSanfona = aberturaAlvo > aberturaSanfonaCanvas ? 0.34 : 0.11;
-    aberturaSanfonaCanvas += (aberturaAlvo - aberturaSanfonaCanvas) * fatorSanfona;
-    if (aberturaSanfonaCanvas < 0.004) aberturaSanfonaCanvas = 0;
-
     for (let b = 0; b < 13; b += 1) {
-      const f = bandasAlvo[b] > bandasSuavizadasCanvas[b] ? 0.52 : 0.20;
+      const f = bandasAlvo[b] > bandasSuavizadasCanvas[b] ? 0.55 : 0.22;
       bandasSuavizadasCanvas[b] += (bandasAlvo[b] - bandasSuavizadasCanvas[b]) * f;
-      if (bandasSuavizadasCanvas[b] < 0.004) bandasSuavizadasCanvas[b] = 0;
     }
 
-    const centroY = altura / 2;
+    desenharEstiloOnda(ctx, largura, altura, tempo, estiloOverlayAtivo, nivelVisualSuavizado, bandasSuavizadasCanvas);
 
-    if (modoVisualCanvas === "processing") {
-      const totalProc = 7;
-      const lar = 5;
-      const esp = 9;
-      const inicioX = (largura - (totalProc * lar + (totalProc - 1) * esp)) / 2;
-      for (let i = 0; i < totalProc; i += 1) {
-        const dist = Math.abs(i - 3) / 3;
-        const env = Math.max(0.3, 1 - dist * 0.65);
-        const pulso = 0.5 + 0.5 * Math.sin(tempo * 4.5 - i * 0.65);
-        const alt = 10 + 42 * pulso * env;
-        ctx.fillStyle = `rgba(255, 255, 255, ${(0.5 + 0.45 * pulso).toFixed(3)})`;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
-        else ctx.rect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt);
-        ctx.fill();
+    // Anima os 5 mini-previews na galeria para escolha visual imediata
+    const nivelDemo = 0.52 + 0.38 * (0.5 + 0.5 * Math.sin(tempo * 2.6));
+    const bandasDemo = new Array(13).fill(0).map((_, i) =>
+      Math.max(0.12, Math.min(1, nivelDemo * (0.55 + 0.45 * Math.sin(tempo * 3.8 - i * 0.55))))
+    );
+    miniPreviews.forEach((canvasMini) => {
+      const ctxMini = canvasMini.getContext("2d");
+      if (ctxMini) {
+        desenharEstiloOnda(ctxMini, canvasMini.width, canvasMini.height, tempo, canvasMini.dataset.estilo || "ondas_fluida", nivelDemo, bandasDemo);
       }
-      requestAnimationFrame(desenhar);
-      return;
-    }
-
-    const totalBarras = 25;
-    const meio = 12;
-    const larguraBarra = 5;
-    const espacamento = modoVisualCanvas === "listening" ? 5 + 7 * aberturaSanfonaCanvas : 6;
-    const larguraTotal = totalBarras * larguraBarra + (totalBarras - 1) * espacamento;
-    const inicioX = (largura - larguraTotal) / 2;
-    const raioAtivo = modoVisualCanvas === "listening" ? 0.17 + 0.83 * aberturaSanfonaCanvas : 0.22;
-
-    for (let i = 0; i < totalBarras; i += 1) {
-      const distIdx = Math.abs(i - meio);
-      const distNorm = distIdx / meio;
-      const pesoLateral = distNorm <= raioAtivo ? 1 : Math.max(0, 1 - (distNorm - raioAtivo) / 0.14);
-      if (pesoLateral <= 0.01) continue;
-
-      let alt = 8;
-      let opacidade = 0.3;
-
-      if (modoVisualCanvas === "listening") {
-        const bReal = bandasSuavizadasCanvas[distIdx] || 0;
-        const bViz = bandasSuavizadasCanvas[Math.max(0, distIdx - 1)] || bReal;
-        const energia = Math.min(1, 0.68 * bReal + 0.2 * bViz + 0.12 * nivelVisualSuavizado);
-        const envelope = Math.max(0.24, 1 - Math.pow(distNorm, 1.25) * 0.62);
-        if (nivelVisualSuavizado < 0.02) {
-          const resp = 1 + 0.08 * Math.sin(tempo * 2.1 - distIdx * 0.5);
-          alt = (9 + 5 * Math.max(0, 1 - distNorm * 3) * resp) * pesoLateral;
-          opacidade = (0.38 + 0.34 * Math.max(0, 1 - distNorm * 3.2)) * pesoLateral;
-        } else {
-          alt = (10 + altura * 0.8 * Math.pow(energia, 0.82) * envelope) * pesoLateral;
-          opacidade = (0.38 + 0.62 * Math.max(energia, distIdx <= 1 ? 0.45 : 0)) * pesoLateral;
-        }
-      } else {
-        const resp = 0.5 + 0.5 * Math.sin(tempo * 1.9 - distIdx * 0.45);
-        alt = (6 + 10 * resp * Math.max(0, 1 - distNorm * 2.8)) * pesoLateral;
-        opacidade = (0.22 + 0.28 * Math.max(0, 1 - distNorm * 2.8)) * pesoLateral;
-      }
-
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, opacidade).toFixed(3)})`;
-      ctx.beginPath();
-      const x = inicioX + i * (larguraBarra + espacamento);
-      const y = centroY - alt / 2;
-      if (ctx.roundRect) ctx.roundRect(x, y, larguraBarra, alt, larguraBarra / 2);
-      else ctx.rect(x, y, larguraBarra, alt);
-      ctx.fill();
-    }
+    });
 
     requestAnimationFrame(desenhar);
   };

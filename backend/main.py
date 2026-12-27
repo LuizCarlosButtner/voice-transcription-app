@@ -258,6 +258,14 @@ class AtualizacaoConfiguracoes(BaseModel):
         default=None,
         alias="native_toasts_enabled",
     )
+    estilo_overlay: Optional[str] = Field(
+        default=None,
+        alias="overlay_style",
+    )
+    estilo_toast: Optional[str] = Field(
+        default=None,
+        alias="toast_style",
+    )
     auto_reiniciar_apos_erros: Optional[int] = Field(
         default=None,
         alias="auto_restart_error_threshold",
@@ -668,7 +676,108 @@ def atualizar_configuracoes_rota(dados: AtualizacaoConfiguracoes) -> dict[str, A
         else:
             desinstalar_autoinicio()
 
+    if dados.estilo_overlay is not None or dados.estilo_toast is not None:
+        try:
+            from floating_overlay import overlay_flutuante
+
+            if dados.estilo_overlay is not None:
+                overlay_flutuante.definir_estilo_overlay(atualizado.estilo_overlay)
+            if dados.estilo_toast is not None:
+                overlay_flutuante.definir_estilo_toast(atualizado.estilo_toast)
+        except Exception:
+            pass
+
     return atualizado.para_dicionario_api()
+
+
+@app.post("/visual/testar-overlay")
+async def testar_estilo_overlay_rota(requisicao: Request) -> dict[str, Any]:
+    """Exibe uma demonstração rápida do estilo de onda selecionado na tela do macOS."""
+    try:
+        corpo = await requisicao.json()
+    except Exception:
+        corpo = {}
+    estilo = str((corpo or {}).get("overlay_style") or obter_configuracoes().estilo_overlay)
+    atualizar_configuracoes({"overlay_style": estilo})
+
+    def _demonstrar() -> None:
+        try:
+            from floating_overlay import overlay_flutuante
+            from recorder import gravador
+
+            overlay_flutuante.definir_estilo_overlay(estilo)
+            if servico_voz.esta_gravando:
+                return
+            overlay_flutuante.definir_modo("listening")
+            passos = 24
+            for passo in range(passos):
+                if servico_voz.esta_gravando:
+                    break
+                import math
+
+                fase = passo * 0.45
+                nivel = 0.35 + 0.55 * (0.5 + 0.5 * math.sin(fase))
+                bandas = [
+                    max(0.05, min(1.0, nivel * (0.55 + 0.45 * math.sin(fase * 1.1 - i * 0.4))))
+                    for i in range(13)
+                ]
+                gravador.nivel_atual = nivel
+                gravador.bandas_voz = bandas
+                time.sleep(0.08)
+            if not servico_voz.esta_gravando:
+                gravador.nivel_atual = 0.0
+                gravador.bandas_voz = [0.0] * 13
+                overlay_flutuante.ocultar()
+        except Exception:
+            pass
+
+    threading.Thread(target=_demonstrar, name="DemoOverlayThread", daemon=True).start()
+    return {"ok": True, "overlay_style": estilo}
+
+
+@app.post("/visual/testar-toasts")
+async def testar_estilo_toasts_rota(requisicao: Request) -> dict[str, Any]:
+    """Dispara 3 toasts em escadinha para visualizar o efeito gaveta na tela do macOS."""
+    try:
+        corpo = await requisicao.json()
+    except Exception:
+        corpo = {}
+    estilo = str((corpo or {}).get("toast_style") or obter_configuracoes().estilo_toast)
+    atualizar_configuracoes({"toast_style": estilo})
+
+    def _demonstrar_toasts() -> None:
+        try:
+            from floating_overlay import overlay_flutuante
+
+            overlay_flutuante.definir_estilo_toast(estilo)
+            overlay_flutuante.exibir_toast(
+                "Gravando áudio",
+                "Destino: Editor (teste 1/3)",
+                tipo="gravando",
+                duracao_segundos=3.5,
+                chave_grupo="demo_1",
+            )
+            time.sleep(0.45)
+            overlay_flutuante.exibir_toast(
+                "Transcrevendo áudio...",
+                "Parte 1/2 · Groq Cloud",
+                tipo="transcrevendo",
+                duracao_segundos=3.5,
+                chave_grupo="demo_2",
+            )
+            time.sleep(0.45)
+            overlay_flutuante.exibir_toast(
+                "Texto inserido",
+                "Efeito escadinha em gaveta",
+                tipo="sucesso",
+                duracao_segundos=3.5,
+                chave_grupo="demo_3",
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_demonstrar_toasts, name="DemoToastsThread", daemon=True).start()
+    return {"ok": True, "toast_style": estilo}
 
 
 @app.get("/audio/{id_registro}")

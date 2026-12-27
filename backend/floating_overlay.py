@@ -28,6 +28,7 @@ from AppKit import (
 )
 from PyObjCTools import AppHelper
 
+from config import obter_configuracoes
 from recorder import gravador
 
 LARGURA_PADRAO_OVERLAY = 440.0
@@ -37,8 +38,12 @@ TAMANHO_PONTO_TOPO = 22.0
 TAMANHO_BOLHA_RECUPERACAO = 52.0
 DURACAO_PADRAO_BOLHA_SEGUNDOS = 40.0
 DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
-LARGURA_TOAST = 296.0
+LARGURA_TOAST = 324.0
 ALTURA_TOAST = 56.0
+ALTURA_TOAST_COMPACTO = 44.0
+ESPACAMENTO_TOAST = 8.0
+MAX_TOASTS_VISIVEIS = 4
+ALTURA_PILHA_TOASTS = (MAX_TOASTS_VISIVEIS * (ALTURA_TOAST + ESPACAMENTO_TOAST)) + 8.0
 DURACAO_PADRAO_TOAST_SEGUNDOS = 2.8
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
@@ -139,28 +144,28 @@ def _obter_quadro_ponto_topo(tamanho: float = TAMANHO_PONTO_TOPO):
 
 def _obter_quadro_toast(
     largura: float = LARGURA_TOAST,
-    altura: float = ALTURA_TOAST,
+    altura: float = ALTURA_PILHA_TOASTS,
 ):
-    """Calcula a posição do toast nativo no canto superior direito da tela ativa."""
+    """Calcula a área da pilha/escadinha de toasts no canto superior direito da tela ativa."""
     tela_ativa = _obter_tela_ativa()
     if tela_ativa is None:
-        return NSMakeRect(940.0, 760.0, largura, altura)
+        return NSMakeRect(940.0, 560.0, largura, altura)
 
     quadro_tela = tela_ativa.frame()
-    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - largura - 16.0
-    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - altura - 34.0
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - largura - 14.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - altura - 32.0
     return NSMakeRect(posicao_x, posicao_y, largura, altura)
 
 
 def _obter_quadro_bolha_recuperacao(tamanho: float = TAMANHO_BOLHA_RECUPERACAO):
-    """Calcula o retângulo discreto no canto superior direito abaixo do slot do toast (40s)."""
+    """Posiciona a bolha de 40s à esquerda do topo da pilha de toasts, evitando sobreposição."""
     tela_ativa = _obter_tela_ativa()
     if tela_ativa is None:
-        return NSMakeRect(1180.0, 700.0, tamanho, tamanho)
+        return NSMakeRect(860.0, 700.0, tamanho, tamanho)
 
     quadro_tela = tela_ativa.frame()
-    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - tamanho - 16.0
-    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 98.0
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - LARGURA_TOAST - tamanho - 22.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 36.0
     return NSMakeRect(posicao_x, posicao_y, tamanho, tamanho)
 
 
@@ -180,6 +185,7 @@ class VisaoOverlayBrilhoDifuso(NSView):
         self._espaco_cor = Quartz.CGColorSpaceCreateDeviceRGB()
         self._modo_visual = "idle"
         self._modo_anterior_ativo = "listening"
+        self._estilo_forcado: Optional[str] = None
         self._nivel_suavizado = 0.0
         self._nivel_congelado = 0.0
         self._bandas_suavizadas: list[float] = [0.0] * NUMERO_BANDAS_VOZ
@@ -188,6 +194,33 @@ class VisaoOverlayBrilhoDifuso(NSView):
         self._instante_referencia = time.monotonic()
         self._instante_inicio_esvaimento = 0.0
         return self
+
+    def definir_estilo(self, estilo: Optional[str]) -> None:
+        """Define um estilo explícito para prévia ou teste (None volta a ler das configurações)."""
+        self._estilo_forcado = str(estilo).strip().lower() if estilo else None
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def _obter_estilo_ativo(self) -> str:
+        if self._estilo_forcado:
+            return self._estilo_forcado
+        try:
+            return str(getattr(obter_configuracoes(), "estilo_overlay", "ondas_fluida") or "ondas_fluida")
+        except Exception:
+            return "ondas_fluida"
+
+    @objc.python_method
+    def _calcular_faixas_suavizadas(self, bandas: list[float], nivel_voz: float) -> tuple[float, float, float]:
+        if not bandas:
+            return (nivel_voz, nivel_voz * 0.7, nivel_voz * 0.5)
+        grave = max(bandas[0:4]) if len(bandas) >= 4 else bandas[0]
+        medio = max(bandas[4:9]) if len(bandas) >= 9 else grave
+        agudo = max(bandas[9:13]) if len(bandas) >= 13 else medio
+        return (
+            _limitar_intervalo(max(grave, nivel_voz * 0.42), 0.0, 1.0),
+            _limitar_intervalo(max(medio, nivel_voz * 0.30), 0.0, 1.0),
+            _limitar_intervalo(max(agudo, nivel_voz * 0.22), 0.0, 1.0),
+        )
 
     def isOpaque(self):
         return False
@@ -578,6 +611,257 @@ class VisaoOverlayBrilhoDifuso(NSView):
 
         Quartz.CGContextRestoreGState(contexto_cg)
 
+    @objc.python_method
+    def _desenhar_curvas_ondas_separadas(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        bandas: list[float],
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        """
+        Desenha 3 ondas contínuas separadas em branco puro (#FFFFFF) reagindo
+        de forma independente ao grave, médio e agudo da voz real.
+        """
+        grave, medio, agudo = self._calcular_faixas_suavizadas(bandas, nivel_voz)
+        if modo == "processing":
+            grave, medio, agudo = 0.38, 0.28, 0.20
+
+        largura_util = 326.0 * fator_escala
+        inicio_x = centro_x - (largura_util * 0.5)
+        passos = 88
+
+        camadas = (
+            # (energia, frequencia_espacial, velocidade, fase, espessura, opacidade_base)
+            (grave, 2.1, 6.2, 0.0, 3.2, 0.96),
+            (medio, 3.8, -8.4, 1.35, 2.1, 0.72),
+            (agudo, 6.1, 11.2, 2.6, 1.4, 0.48),
+        )
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        cor_sombra = Quartz.CGColorCreate(
+            self._espaco_cor,
+            (0.0, 0.0, 0.0, 0.38 * opacidade_escala),
+        )
+        Quartz.CGContextSetShadowWithColor(
+            contexto_cg, Quartz.CGSizeMake(0.0, -1.0), 5.0, cor_sombra
+        )
+        Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+        Quartz.CGContextSetLineJoin(contexto_cg, Quartz.kCGLineJoinRound)
+
+        for energia, freq, velocidade, fase, espessura, alfa_base in camadas:
+            # Em silêncio absoluto fica um traço sereno no centro (~2px) sinalizando microfone pronto
+            if energia < 0.02 and modo == "listening":
+                amplitude = 2.0 * fator_escala
+                alfa_final = alfa_base * 0.52 * opacidade_escala
+            else:
+                amplitude = (4.0 + 42.0 * (energia ** 0.78)) * fator_escala
+                alfa_final = alfa_base * (0.55 + 0.45 * energia) * opacidade_escala
+
+            Quartz.CGContextSetLineWidth(contexto_cg, espessura * fator_escala)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, _limitar_intervalo(alfa_final, 0.0, 1.0))
+
+            for passo in range(passos + 1):
+                t = passo / float(passos)
+                px = inicio_x + (largura_util * t)
+                envelope = math.sin(math.pi * t) ** 1.55
+                angulo = (t * freq * 2.0 * math.pi) - (tempo_decorrido * velocidade) + fase
+                py = centro_y + (math.sin(angulo) * amplitude * envelope)
+                if passo == 0:
+                    Quartz.CGContextMoveToPoint(contexto_cg, px, py)
+                else:
+                    Quartz.CGContextAddLineToPoint(contexto_cg, px, py)
+            Quartz.CGContextStrokePath(contexto_cg)
+
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    @objc.python_method
+    def _desenhar_barras_wave_fluido(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        bandas: list[float],
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        """19 barras verticais brancas puras em onda fluida contínua modulada pela voz real."""
+        total = 19
+        largura_barra = 4.8 * fator_escala
+        espacamento = 8.4 * fator_escala
+        largura_total = (total * largura_barra) + ((total - 1) * espacamento)
+        inicio_x = centro_x - (largura_total * 0.5)
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        cor_sombra = Quartz.CGColorCreate(self._espaco_cor, (0.0, 0.0, 0.0, 0.36 * opacidade_escala))
+        Quartz.CGContextSetShadowWithColor(contexto_cg, Quartz.CGSizeMake(0.0, -1.0), 5.0, cor_sombra)
+
+        for idx in range(total):
+            dist_idx = abs(idx - (total - 1) * 0.5)
+            dist_norm = dist_idx / ((total - 1) * 0.5)
+            envelope = max(0.22, 1.0 - (dist_norm ** 1.35) * 0.72)
+            idx_banda = min(len(bandas) - 1, int(round(dist_norm * (len(bandas) - 1)))) if bandas else 0
+            energia_banda = bandas[idx_banda] if bandas else nivel_voz
+            energia = 0.48 if modo == "processing" else max(energia_banda, nivel_voz * 0.55)
+            onda = 0.5 + 0.5 * math.sin(tempo_decorrido * 5.6 - idx * 0.54)
+            onda_sec = 0.5 + 0.5 * math.cos(tempo_decorrido * 3.8 + idx * 0.42)
+
+            if modo == "listening" and nivel_voz < 0.02:
+                alt = (10.0 + 10.0 * onda * envelope) * fator_escala
+                alfa = (0.42 + 0.34 * onda) * opacidade_escala
+            else:
+                alt = (10.0 + 76.0 * (0.20 + 0.80 * energia) * (0.48 + 0.34 * onda + 0.18 * onda_sec) * envelope) * fator_escala
+                alfa = (0.55 + 0.45 * max(energia, onda * 0.6)) * opacidade_escala
+
+            bx = inicio_x + idx * (largura_barra + espacamento)
+            by = centro_y - (alt * 0.5)
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, _limitar_intervalo(alfa, 0.0, 1.0))
+            self._adicionar_retangulo_arredondado(contexto_cg, bx, by, largura_barra, alt, largura_barra * 0.5)
+            Quartz.CGContextFillPath(contexto_cg)
+
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    @objc.python_method
+    def _desenhar_gemini_barras_minimal(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        bandas: list[float],
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        """Estilo minimalista de 13 barras verticais brancas puras em arco."""
+        total = 13
+        largura_barra = 5.2 * fator_escala
+        espacamento = 8.0 * fator_escala
+        largura_total = (total * largura_barra) + ((total - 1) * espacamento)
+        inicio_x = centro_x - (largura_total * 0.5)
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        cor_sombra = Quartz.CGColorCreate(self._espaco_cor, (0.0, 0.0, 0.0, 0.36 * opacidade_escala))
+        Quartz.CGContextSetShadowWithColor(contexto_cg, Quartz.CGSizeMake(0.0, -1.0), 5.0, cor_sombra)
+
+        for idx in range(total):
+            dist_norm = abs(idx - 6) / 6.0
+            envelope = max(0.24, 1.0 - (dist_norm ** 1.3) * 0.68)
+            idx_banda = min(len(bandas) - 1, int(abs(idx - 6) * 2)) if bandas else 0
+            energia = 0.45 if modo == "processing" else max(bandas[idx_banda] if bandas else 0.0, nivel_voz * 0.6)
+            onda = 0.5 + 0.5 * math.sin(tempo_decorrido * 5.0 - idx * 0.62)
+            alt = (12.0 + 74.0 * max(0.16, energia) * (0.55 + 0.45 * onda) * envelope) * fator_escala
+            alfa = (0.62 + 0.38 * max(energia, envelope * 0.4)) * opacidade_escala
+            bx = inicio_x + idx * (largura_barra + espacamento)
+            by = centro_y - (alt * 0.5)
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, _limitar_intervalo(alfa, 0.0, 1.0))
+            self._adicionar_retangulo_arredondado(contexto_cg, bx, by, largura_barra, alt, largura_barra * 0.5)
+            Quartz.CGContextFillPath(contexto_cg)
+
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    @objc.python_method
+    def _desenhar_capsula_classica(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        """Restaura o estilo clássico anterior (cápsula escura com LED/spinner e barras)."""
+        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
+            contexto_cg, centro_x, centro_y, opacidade_escala=opacidade_escala, fator_escala=fator_escala
+        )
+        if modo == "listening":
+            pulso = 0.5 + 0.5 * math.sin(tempo_decorrido * 3.8)
+            cx_led = pos_x + 20.0 * fator_escala
+            self._desenhar_gradiente_radial(
+                contexto_cg,
+                cx_led,
+                centro_y,
+                0.0,
+                (11.0 + nivel_voz * 5.0) * fator_escala,
+                [
+                    (0.0, 239.0, 68.0, 68.0, (0.48 + 0.25 * pulso) * opacidade_escala),
+                    (0.55, 220.0, 38.0, 38.0, 0.16 * opacidade_escala),
+                    (1.0, 220.0, 38.0, 38.0, 0.0),
+                ],
+            )
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.96 * opacidade_escala)
+            Quartz.CGContextAddArc(contexto_cg, cx_led, centro_y, (4.8 + nivel_voz * 0.9) * fator_escala, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
+            self._desenhar_icone_microfone(contexto_cg, pos_x + 39.0 * fator_escala, centro_y, opacidade_escala=opacidade_escala)
+        else:
+            cx_spin = pos_x + 24.0 * fator_escala
+            ang_ini = -(tempo_decorrido * 4.4) % (2.0 * math.pi)
+            ang_fim = ang_ini - (math.pi * 0.85)
+            Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.8)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0, 0.24 * opacidade_escala)
+            Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, 7.5 * fator_escala, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextStrokePath(contexto_cg)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.95 * opacidade_escala)
+            Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, 7.5 * fator_escala, ang_ini, ang_fim, 1)
+            Quartz.CGContextStrokePath(contexto_cg)
+
+        self._desenhar_barras_onda_superwhisper(
+            contexto_cg,
+            inicio_x=pos_x + 56.0 * fator_escala,
+            centro_y=centro_y,
+            tempo_decorrido=tempo_decorrido,
+            nivel_voz=nivel_voz,
+            modo="listening" if modo == "listening" else "processing",
+            opacidade_escala=opacidade_escala,
+        )
+
+    @objc.python_method
+    def _renderizar_estilo_ativo(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        bandas: list[float],
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        estilo = self._obter_estilo_ativo()
+        if estilo == "ondas_fluida":
+            self._desenhar_curvas_ondas_separadas(
+                contexto_cg, centro_x, centro_y, tempo_decorrido, nivel_voz, bandas, modo, opacidade_escala, fator_escala
+            )
+        elif estilo == "barras_wave":
+            self._desenhar_barras_wave_fluido(
+                contexto_cg, centro_x, centro_y, tempo_decorrido, nivel_voz, bandas, modo, opacidade_escala, fator_escala
+            )
+        elif estilo == "gemini_barras":
+            self._desenhar_gemini_barras_minimal(
+                contexto_cg, centro_x, centro_y, tempo_decorrido, nivel_voz, bandas, modo, opacidade_escala, fator_escala
+            )
+        elif estilo == "capsula_superwhisper":
+            self._desenhar_capsula_classica(
+                contexto_cg, centro_x, centro_y, tempo_decorrido, nivel_voz, modo, opacidade_escala, fator_escala
+            )
+        else:
+            self._desenhar_barras_gemini_brancas(
+                contexto_cg, centro_x, centro_y, tempo_decorrido, nivel_voz, modo, opacidade_escala, fator_escala
+            )
+
     def _desenhar_modo_ouvindo(
         self,
         contexto_cg,
@@ -586,13 +870,14 @@ class VisaoOverlayBrilhoDifuso(NSView):
         tempo_decorrido: float,
         nivel_voz: float,
     ) -> None:
-        """Renderiza apenas as ondas brancas puras estilo Gemini (sem caixa nem borda)."""
-        self._desenhar_barras_gemini_brancas(
+        """Renderiza o estilo selecionado reagindo em tempo real à voz."""
+        self._renderizar_estilo_ativo(
             contexto_cg,
             centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=tempo_decorrido,
             nivel_voz=nivel_voz,
+            bandas=self._bandas_suavizadas,
             modo="listening",
             opacidade_escala=1.0,
             fator_escala=1.0,
@@ -605,13 +890,14 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         tempo_decorrido: float,
     ) -> None:
-        """Renderiza ondas brancas puras em movimento fluido durante o processamento."""
-        self._desenhar_barras_gemini_brancas(
+        """Renderiza o estilo selecionado em animação contínua suave de processamento."""
+        self._renderizar_estilo_ativo(
             contexto_cg,
             centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=tempo_decorrido,
             nivel_voz=0.45,
+            bandas=[0.38] * NUMERO_BANDAS_VOZ,
             modo="processing",
             opacidade_escala=1.0,
             fator_escala=1.0,
@@ -624,18 +910,19 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         progresso: float,
     ) -> None:
-        """Dissolução elegante em 0.35s contraindo as ondas brancas até desaparecer."""
+        """Dissolução elegante em 0.35s contraindo o overlay até desaparecer."""
         progresso_seguro = _limitar_intervalo(progresso, 0.0, 1.0)
         fator_exponencial = math.exp(-3.6 * progresso_seguro) * (1.0 - progresso_seguro)
         if fator_exponencial <= 0.01:
             return
-        fator_contracao = 1.0 - (0.28 * (progresso_seguro ** 1.15))
-        self._desenhar_barras_gemini_brancas(
+        fator_contracao = 1.0 - (0.24 * (progresso_seguro ** 1.15))
+        self._renderizar_estilo_ativo(
             contexto_cg,
             centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=0.0,
             nivel_voz=self._nivel_congelado,
+            bandas=self._bandas_congeladas,
             modo=self._modo_anterior_ativo,
             opacidade_escala=fator_exponencial,
             fator_escala=fator_contracao,
@@ -1043,28 +1330,41 @@ class VisaoBolhaRecuperacao(NSView):
 
 class VisaoToastNotificacao(NSView):
     """
-    Pop-up toast minimalista no canto superior direito exibindo estados imediatos
-    ('Gravando áudio', 'Transcrevendo áudio...', 'Texto inserido', avisos).
+    Pilha animada de toasts ('escadinha') no canto superior direito com efeito
+    gaveta (desliza da direita para a esquerda). Novos eventos empurram os
+    anteriores para baixo sem sobrescrevê-los; mesma `chave_grupo` atualiza no lugar.
     """
 
     def initWithFrame_(self, quadro):
         self = objc.super(VisaoToastNotificacao, self).initWithFrame_(quadro)
         if self is None:
             return None
-        self._ativo = False
-        self._persistente = False
-        self._titulo = ""
-        self._subtitulo = ""
-        self._tipo = "info"
-        self._duracao_segundos = DURACAO_PADRAO_TOAST_SEGUNDOS
-        self._instante_inicio = 0.0
-        self._instante_saida = 0.0
-        self._saindo = False
+        self._itens: list[dict] = []
+        self._proximo_id = 1
+        self._estilo_forcado: Optional[str] = None
         self._espaco_cor = Quartz.CGColorSpaceCreateDeviceRGB()
         return self
 
     def isOpaque(self):
         return False
+
+    @objc.python_method
+    def definir_estilo(self, estilo: Optional[str]) -> None:
+        self._estilo_forcado = str(estilo).strip().lower() if estilo else None
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def _obter_estilo_toast(self) -> str:
+        if self._estilo_forcado:
+            return self._estilo_forcado
+        try:
+            return str(getattr(obter_configuracoes(), "estilo_toast", "escadinha_gaveta") or "escadinha_gaveta")
+        except Exception:
+            return "escadinha_gaveta"
+
+    @objc.python_method
+    def quantidade_ativos(self) -> int:
+        return sum(1 for item in self._itens if not item.get("saindo"))
 
     @objc.python_method
     def exibir(
@@ -1074,100 +1374,161 @@ class VisaoToastNotificacao(NSView):
         tipo: str = "info",
         duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
         persistente: bool = False,
+        chave_grupo: Optional[str] = None,
     ) -> None:
-        self._titulo = str(titulo or "").strip()
-        self._subtitulo = str(subtitulo or "").strip()
-        self._tipo = str(tipo or "info").strip().lower()
-        self._persistente = bool(persistente)
-        self._duracao_segundos = max(0.8, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
-        self._instante_inicio = time.monotonic()
-        self._instante_saida = 0.0
-        self._saindo = False
-        self._ativo = True
+        agora = time.monotonic()
+        estilo = self._obter_estilo_toast()
+        chave = str(chave_grupo).strip() if chave_grupo else ""
+        titulo_limpo = str(titulo or "").strip()
+        sub_limpo = str(subtitulo or "").strip()
+        tipo_limpo = str(tipo or "info").strip().lower()
+        duracao_limpa = max(0.8, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
+
+        # Atualiza no lugar quando o mesmo grupo lógico já está ativo (ex.: progresso de fatias)
+        if chave:
+            for item in self._itens:
+                if item.get("chave_grupo") == chave and not item.get("saindo"):
+                    item["titulo"] = titulo_limpo
+                    item["subtitulo"] = sub_limpo
+                    item["tipo"] = tipo_limpo
+                    item["persistente"] = bool(persistente)
+                    item["duracao_segundos"] = duracao_limpa
+                    item["instante_criacao"] = agora
+                    self.setNeedsDisplay_(True)
+                    return
+
+        novo_item = {
+            "id": self._proximo_id,
+            "chave_grupo": chave,
+            "titulo": titulo_limpo,
+            "subtitulo": sub_limpo,
+            "tipo": tipo_limpo,
+            "duracao_segundos": duracao_limpa,
+            "persistente": bool(persistente),
+            "instante_criacao": agora,
+            "saindo": False,
+            "instante_saida": 0.0,
+            "deslocamento_x": LARGURA_TOAST + 20.0,
+            "deslocamento_y": 0.0,
+        }
+        self._proximo_id += 1
+
+        if estilo == "unico_classico":
+            self._itens = [novo_item]
+        else:
+            # Novo toast entra no topo (índice 0); anteriores descem em escadinha!
+            self._itens.insert(0, novo_item)
+            ativos = [it for it in self._itens if not it["saindo"]]
+            if len(ativos) > MAX_TOASTS_VISIVEIS:
+                for excedente in ativos[MAX_TOASTS_VISIVEIS:]:
+                    excedente["saindo"] = True
+                    excedente["instante_saida"] = agora
+
         self.setNeedsDisplay_(True)
 
     @objc.python_method
-    def iniciar_saida(self) -> None:
-        if not self._ativo or self._saindo:
-            return
-        self._persistente = False
-        self._saindo = True
-        self._instante_saida = time.monotonic()
+    def iniciar_saida(self, chave_grupo: Optional[str] = None) -> None:
+        agora = time.monotonic()
+        for item in self._itens:
+            if item.get("saindo"):
+                continue
+            if chave_grupo is None or item.get("chave_grupo") == str(chave_grupo).strip():
+                item["persistente"] = False
+                item["saindo"] = True
+                item["instante_saida"] = agora
         self.setNeedsDisplay_(True)
 
     @objc.python_method
     def ocultar_imediato(self) -> None:
-        self._ativo = False
-        self._saindo = False
-        self._persistente = False
+        self._itens.clear()
         self.setNeedsDisplay_(True)
 
     @objc.python_method
     def atualizar_animacao(self) -> bool:
-        if not self._ativo:
+        if not self._itens:
             return False
+
         agora = time.monotonic()
-        if self._saindo:
-            if (agora - self._instante_saida) >= 0.25:
-                self._ativo = False
-                self._saindo = False
-                self.setNeedsDisplay_(True)
-                return False
-            self.setNeedsDisplay_(True)
-            return True
-        if not self._persistente and (agora - self._instante_inicio) >= self._duracao_segundos:
-            self.iniciar_saida()
-            return True
+        estilo = self._obter_estilo_toast()
+        altura_card = ALTURA_TOAST_COMPACTO if estilo == "compacto_minimal" else ALTURA_TOAST
+        passo_y = altura_card + ESPACAMENTO_TOAST
+
+        restantes: list[dict] = []
+        indice_visivel = 0
+        for item in self._itens:
+            if item["saindo"]:
+                if (agora - item["instante_saida"]) >= 0.26:
+                    continue
+                item["deslocamento_x"] += ((LARGURA_TOAST + 30.0) - item["deslocamento_x"]) * 0.28
+                restantes.append(item)
+                continue
+
+            if not item["persistente"] and (agora - item["instante_criacao"]) >= item["duracao_segundos"]:
+                item["saindo"] = True
+                item["instante_saida"] = agora
+                restantes.append(item)
+                continue
+
+            # Efeito gaveta suave da direita (x=+320) para a posição final (x=0)
+            item["deslocamento_x"] *= 0.72
+            if abs(item["deslocamento_x"]) < 0.6:
+                item["deslocamento_x"] = 0.0
+
+            # Escadinha suave: empurra itens antigos para baixo
+            alvo_y = float(indice_visivel * passo_y)
+            item["deslocamento_y"] += (alvo_y - item["deslocamento_y"]) * 0.24
+            indice_visivel += 1
+            restantes.append(item)
+
+        self._itens = restantes
         self.setNeedsDisplay_(True)
-        return True
+        return len(self._itens) > 0
 
     @objc.python_method
-    def _desenhar_icone_toast(
+    def _desenhar_icone_item(
         self,
         contexto_cg,
+        tipo: str,
         centro_x: float,
         centro_y: float,
         tempo: float,
         opacidade: float,
     ) -> None:
         Quartz.CGContextSaveGState(contexto_cg)
-        if self._tipo == "gravando":
-            # 3 barras brancas puras pulsando
+        if tipo == "gravando":
             for i, dx in enumerate((-5.0, 0.0, 5.0)):
                 pulso = 0.5 + 0.5 * math.sin(tempo * 7.5 - i * 0.9)
                 alt = 5.0 + 10.0 * pulso
                 caminho = Quartz.CGPathCreateWithRoundedRect(
                     Quartz.CGRectMake(centro_x + dx - 1.4, centro_y - alt * 0.5, 2.8, alt),
-                    1.4,
-                    1.4,
-                    None,
+                    1.4, 1.4, None,
                 )
                 Quartz.CGContextAddPath(contexto_cg, caminho)
                 Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.96 * opacidade)
                 Quartz.CGContextFillPath(contexto_cg)
-        elif self._tipo == "transcrevendo":
+        elif tipo == "transcrevendo":
             ang_ini = -(tempo * 5.0) % (2.0 * math.pi)
             ang_fim = ang_ini - math.pi * 1.15
             Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
             Quartz.CGContextSetLineWidth(contexto_cg, 1.9)
             Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.22 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.0, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextStrokePath(contexto_cg)
             Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, ang_ini, ang_fim, 1)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.0, ang_ini, ang_fim, 1)
             Quartz.CGContextStrokePath(contexto_cg)
-        elif self._tipo == "sucesso":
+        elif tipo == "sucesso":
             Quartz.CGContextSetRGBFillColor(contexto_cg, 16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.0, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
-        elif self._tipo in ("aviso", "erro"):
-            r, g, b = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) if self._tipo == "aviso" else (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
+        elif tipo in ("aviso", "erro"):
+            r, g, b = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) if tipo == "aviso" else (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
             Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.0, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
         else:
             Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.85 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 5.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 5.0, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
         Quartz.CGContextRestoreGState(contexto_cg)
 
@@ -1178,91 +1539,103 @@ class VisaoToastNotificacao(NSView):
         contexto_cg = contexto_atual.CGContext()
         limites = self.bounds()
         Quartz.CGContextClearRect(contexto_cg, limites)
-        if not self._ativo:
+        if not self._itens:
             return
 
         agora = time.monotonic()
-        decorrido = max(0.0, agora - self._instante_inicio)
-        if self._saindo:
-            prog_saida = _limitar_intervalo((agora - self._instante_saida) / 0.25, 0.0, 1.0)
-            opacidade = 1.0 - prog_saida
-        else:
-            opacidade = _limitar_intervalo(decorrido / 0.16, 0.0, 1.0)
-
-        if opacidade <= 0.01:
-            return
-
+        estilo = self._obter_estilo_toast()
+        compacto = estilo == "compacto_minimal"
+        altura_card = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
         margem = 4.0
         largura_card = float(limites.size.width) - (margem * 2.0)
-        altura_card = float(limites.size.height) - (margem * 2.0)
+        altura_total = float(limites.size.height)
 
-        Quartz.CGContextSaveGState(contexto_cg)
-        Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
-        caminho_card = Quartz.CGPathCreateWithRoundedRect(
-            Quartz.CGRectMake(margem, margem, largura_card, altura_card),
-            12.0,
-            12.0,
-            None,
-        )
-        Quartz.CGContextAddPath(contexto_cg, caminho_card)
-        Quartz.CGContextSetRGBFillColor(
-            contexto_cg, 15.0 / 255.0, 17.0 / 255.0, 22.0 / 255.0, 0.92 * opacidade
-        )
-        Quartz.CGContextFillPath(contexto_cg)
-
-        caminho_borda = Quartz.CGPathCreateWithRoundedRect(
-            Quartz.CGRectMake(margem + 0.5, margem + 0.5, largura_card - 1.0, altura_card - 1.0),
-            12.0,
-            12.0,
-            None,
-        )
-        Quartz.CGContextAddPath(contexto_cg, caminho_borda)
-        Quartz.CGContextSetLineWidth(contexto_cg, 1.0)
-        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.16 * opacidade)
-        Quartz.CGContextStrokePath(contexto_cg)
-        Quartz.CGContextRestoreGState(contexto_cg)
-
-        self._desenhar_icone_toast(
-            contexto_cg,
-            centro_x=margem + 22.0,
-            centro_y=float(limites.size.height) * 0.5,
-            tempo=decorrido,
-            opacidade=opacidade,
-        )
-
-        # Renderiza título e subtítulo nítidos via NSAttributedString
-        try:
-            cor_titulo = NSColor.colorWithCalibratedWhite_alpha_(0.98, opacidade)
-            fonte_titulo = AppKit.NSFont.systemFontOfSize_weight_(12.5, 0.4)
-            atributos_titulo = {
-                AppKit.NSFontAttributeName: fonte_titulo,
-                AppKit.NSForegroundColorAttributeName: cor_titulo,
-            }
-            texto_titulo = AppKit.NSAttributedString.alloc().initWithString_attributes_(
-                self._titulo, atributos_titulo
-            )
-            largura_texto = largura_card - 52.0
-            if self._subtitulo:
-                texto_titulo.drawInRect_(NSMakeRect(margem + 40.0, margem + 24.0, largura_texto, 18.0))
-                cor_sub = NSColor.colorWithCalibratedWhite_alpha_(0.72, opacidade)
-                fonte_sub = AppKit.NSFont.systemFontOfSize_weight_(10.5, 0.0)
-                atributos_sub = {
-                    AppKit.NSFontAttributeName: fonte_sub,
-                    AppKit.NSForegroundColorAttributeName: cor_sub,
-                }
-                sub_cortado = (
-                    self._subtitulo[:42] + "..."
-                    if len(self._subtitulo) > 45
-                    else self._subtitulo
-                )
-                texto_sub = AppKit.NSAttributedString.alloc().initWithString_attributes_(
-                    sub_cortado, atributos_sub
-                )
-                texto_sub.drawInRect_(NSMakeRect(margem + 40.0, margem + 7.0, largura_texto, 16.0))
+        # Desenha de baixo para cima para que o toast mais novo fique sempre por cima
+        for item in reversed(self._itens):
+            decorrido = max(0.0, agora - item["instante_criacao"])
+            if item["saindo"]:
+                opacidade = max(0.0, 1.0 - ((agora - item["instante_saida"]) / 0.24))
             else:
-                texto_titulo.drawInRect_(NSMakeRect(margem + 40.0, margem + 14.0, largura_texto, 20.0))
-        except Exception:
-            pass
+                opacidade = _limitar_intervalo(decorrido / 0.16, 0.25, 1.0)
+            if opacidade <= 0.02:
+                continue
+
+            card_x = margem + float(item["deslocamento_x"])
+            card_y = altura_total - altura_card - margem - float(item["deslocamento_y"])
+            raio = 16.0 if compacto else 12.0
+
+            Quartz.CGContextSaveGState(contexto_cg)
+            Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
+            caminho_card = Quartz.CGPathCreateWithRoundedRect(
+                Quartz.CGRectMake(card_x, card_y, largura_card, altura_card - 4.0),
+                raio, raio, None,
+            )
+            Quartz.CGContextAddPath(contexto_cg, caminho_card)
+            Quartz.CGContextSetRGBFillColor(
+                contexto_cg, 14.0 / 255.0, 16.0 / 255.0, 22.0 / 255.0, 0.93 * opacidade
+            )
+            Quartz.CGContextFillPath(contexto_cg)
+
+            caminho_borda = Quartz.CGPathCreateWithRoundedRect(
+                Quartz.CGRectMake(card_x + 0.5, card_y + 0.5, largura_card - 1.0, altura_card - 5.0),
+                raio, raio, None,
+            )
+            Quartz.CGContextAddPath(contexto_cg, caminho_borda)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.0)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.16 * opacidade)
+            Quartz.CGContextStrokePath(contexto_cg)
+            Quartz.CGContextRestoreGState(contexto_cg)
+
+            self._desenhar_icone_item(
+                contexto_cg,
+                item["tipo"],
+                centro_x=card_x + 22.0,
+                centro_y=card_y + (altura_card - 4.0) * 0.5,
+                tempo=decorrido,
+                opacidade=opacidade,
+            )
+
+            try:
+                cor_titulo = NSColor.colorWithCalibratedWhite_alpha_(0.98, opacidade)
+                fonte_titulo = AppKit.NSFont.systemFontOfSize_weight_(12.0 if compacto else 12.5, 0.4)
+                texto_titulo = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                    item["titulo"],
+                    {
+                        AppKit.NSFontAttributeName: fonte_titulo,
+                        AppKit.NSForegroundColorAttributeName: cor_titulo,
+                    },
+                )
+                largura_texto = largura_card - 52.0
+                if item["subtitulo"] and not compacto:
+                    texto_titulo.drawInRect_(NSMakeRect(card_x + 40.0, card_y + 22.0, largura_texto, 18.0))
+                    cor_sub = NSColor.colorWithCalibratedWhite_alpha_(0.72, opacidade)
+                    fonte_sub = AppKit.NSFont.systemFontOfSize_weight_(10.5, 0.0)
+                    sub_cortado = (
+                        item["subtitulo"][:42] + "..."
+                        if len(item["subtitulo"]) > 45
+                        else item["subtitulo"]
+                    )
+                    texto_sub = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                        sub_cortado,
+                        {
+                            AppKit.NSFontAttributeName: fonte_sub,
+                            AppKit.NSForegroundColorAttributeName: cor_sub,
+                        },
+                    )
+                    texto_sub.drawInRect_(NSMakeRect(card_x + 40.0, card_y + 6.0, largura_texto, 15.0))
+                else:
+                    y_txt = card_y + ((altura_card - 22.0) * 0.5)
+                    resumo = f"{item['titulo']} · {item['subtitulo']}" if (compacto and item["subtitulo"]) else item["titulo"]
+                    texto_compacto = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                        resumo[:46],
+                        {
+                            AppKit.NSFontAttributeName: fonte_titulo,
+                            AppKit.NSForegroundColorAttributeName: cor_titulo,
+                        },
+                    )
+                    texto_compacto.drawInRect_(NSMakeRect(card_x + 40.0, y_txt, largura_texto, 18.0))
+            except Exception:
+                pass
 
 
 class ObservadorEspacoAtivo(NSObject):
@@ -1439,10 +1812,10 @@ class OverlayFlutuanteNativo:
             )
             painel_bolha.setContentView_(visao_bolha)
 
-            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST)
+            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS)
             painel_toast = self._configurar_painel_flutuante(quadro_toast)
             visao_toast = VisaoToastNotificacao.alloc().initWithFrame_(
-                NSMakeRect(0.0, 0.0, LARGURA_TOAST, ALTURA_TOAST)
+                NSMakeRect(0.0, 0.0, LARGURA_TOAST, ALTURA_PILHA_TOASTS)
             )
             painel_toast.setContentView_(visao_toast)
 
@@ -1471,7 +1844,7 @@ class OverlayFlutuanteNativo:
             quadro_topo = _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO)
             self._painel_topo.setFrame_display_(quadro_topo, False)
         if self._painel_toast is not None:
-            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST)
+            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS)
             self._painel_toast.setFrame_display_(quadro_toast, False)
         if self._painel_bolha is not None:
             quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
@@ -1526,7 +1899,7 @@ class OverlayFlutuanteNativo:
 
                 if reafirmar and self._toast_visivel and toast_ativo and self._painel_toast is not None:
                     self._painel_toast.setFrame_display_(
-                        _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST), False
+                        _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS), False
                     )
                     self._painel_toast.orderFrontRegardless()
 
@@ -1645,6 +2018,28 @@ class OverlayFlutuanteNativo:
 
         _executar_na_thread_principal(_aplicar_modo_interface)
 
+    def definir_estilo_overlay(self, estilo: str) -> None:
+        """Aplica imediatamente um novo estilo visual ao overlay nativo."""
+        def _aplicar() -> None:
+            self._garantir_painel_na_thread_principal()
+            if self._visao is not None:
+                self._visao.definir_estilo(None)
+                if estilo:
+                    self._visao.setNeedsDisplay_(True)
+
+        _executar_na_thread_principal(_aplicar)
+
+    def definir_estilo_toast(self, estilo: str) -> None:
+        """Atualiza imediatamente o estilo de empilhamento dos toasts."""
+        def _aplicar() -> None:
+            self._garantir_painel_na_thread_principal()
+            if self._visao_toast is not None:
+                self._visao_toast.definir_estilo(None)
+                if estilo:
+                    self._visao_toast.setNeedsDisplay_(True)
+
+        _executar_na_thread_principal(_aplicar)
+
     def exibir_toast(
         self,
         titulo: str,
@@ -1652,8 +2047,9 @@ class OverlayFlutuanteNativo:
         tipo: str = "info",
         duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
         persistente: bool = False,
+        chave_grupo: Optional[str] = None,
     ) -> None:
-        """Exibe pop-up toast flutuante no canto superior direito sem roubar foco."""
+        """Exibe pop-up toast em pilha ('escadinha') com efeito gaveta no canto superior direito."""
         if not (titulo or "").strip():
             return
         self.iniciar()
@@ -1663,7 +2059,7 @@ class OverlayFlutuanteNativo:
             if self._painel_toast is None or self._visao_toast is None:
                 return
             self._painel_toast.setFrame_display_(
-                _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST), False
+                _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS), False
             )
             self._visao_toast.exibir(
                 titulo=titulo,
@@ -1671,6 +2067,7 @@ class OverlayFlutuanteNativo:
                 tipo=tipo,
                 duracao_segundos=duracao_segundos,
                 persistente=persistente,
+                chave_grupo=chave_grupo,
             )
             self._painel_toast.orderFrontRegardless()
             self._toast_visivel = True
@@ -1678,11 +2075,11 @@ class OverlayFlutuanteNativo:
 
         _executar_na_thread_principal(_mostrar_toast_interface)
 
-    def ocultar_toast(self) -> None:
-        """Inicia saída suave do toast nativo se estiver visível."""
+    def ocultar_toast(self, chave_grupo: Optional[str] = None) -> None:
+        """Inicia saída suave de um toast específico ou de todos os toasts ativos."""
         def _ocultar_toast_interface() -> None:
             if self._visao_toast is not None and self._toast_visivel:
-                self._visao_toast.iniciar_saida()
+                self._visao_toast.iniciar_saida(chave_grupo=chave_grupo)
                 self._evento_atividade.set()
 
         _executar_na_thread_principal(_ocultar_toast_interface)
