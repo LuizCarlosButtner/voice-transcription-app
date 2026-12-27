@@ -160,12 +160,26 @@ def test_ciclo_vida_overlay_flutuante_nativo_encerra_threads(
         assert controlador._thread_quadros is not None
         assert controlador._thread_quadros.is_alive() is True
 
+        # Em 'idle' -> 'processing', linhas centrais NÃO devem aparecer na tela
+        controlador.definir_modo("processing")
+        assert controlador._modo_solicitado == "processing"
+        assert controlador._esta_visivel is False
+        assert "exibir" not in operacoes_despachadas
+
+        # Em 'listening', painel central é exibido normalmente
         controlador.definir_modo("listening")
         assert controlador._esta_visivel is True
         assert "exibir" in operacoes_despachadas
 
+        # Ao passar de 'listening' -> 'processing', ondas centrais dissolvem para ocultar
+        operacoes_despachadas.clear()
         controlador.definir_modo("processing")
         assert controlador._modo_solicitado == "processing"
+        assert controlador._visao._modo_visual == "esvaindo"
+
+        # Reafirmar frente durante 'processing' não deve reexibir o painel central
+        controlador._reafirmar_frente_ativos()
+        assert "exibir" not in operacoes_despachadas
 
         controlador.ocultar()
         assert controlador._modo_solicitado == "idle"

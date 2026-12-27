@@ -1756,7 +1756,7 @@ class OverlayFlutuanteNativo:
         self._reposicionar_painel_se_necessario()
         if self._painel_topo is not None:
             self._reafirmar_painel_frente(self._painel_topo)
-        if self._modo_solicitado in ("listening", "processing"):
+        if self._modo_solicitado == "listening":
             self._reafirmar_painel_frente(self._painel)
         if self._toast_visivel and self._painel_toast is not None:
             self._reafirmar_painel_frente(self._painel_toast)
@@ -1891,11 +1891,17 @@ class OverlayFlutuanteNativo:
                     else False
                 )
 
-                if reafirmar and self._modo_solicitado in ("listening", "processing"):
+                if reafirmar and self._modo_solicitado == "listening":
                     self._reposicionar_painel_se_necessario()
                     self._painel.orderFrontRegardless()
                     if self._painel_topo is not None:
                         self._painel_topo.orderFrontRegardless()
+                elif reafirmar and self._modo_solicitado == "processing":
+                    if self._painel_topo is not None:
+                        self._reafirmar_painel_frente(
+                            self._painel_topo,
+                            _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
+                        )
 
                 if reafirmar and self._toast_visivel and toast_ativo and self._painel_toast is not None:
                     self._painel_toast.setFrame_display_(
@@ -1908,7 +1914,7 @@ class OverlayFlutuanteNativo:
                     self._painel_bolha.setFrame_display_(quadro_bolha, False)
                     self._painel_bolha.orderFrontRegardless()
 
-                if not continua_ativo and self._modo_solicitado == "idle":
+                if not continua_ativo and self._modo_solicitado != "listening":
                     if self._esta_visivel:
                         self._painel.orderOut_(None)
                         self._esta_visivel = False
@@ -1970,7 +1976,7 @@ class OverlayFlutuanteNativo:
 
         with self._trava:
             if modo_normalizado == self._modo_solicitado and (
-                modo_normalizado == "idle" or self._esta_visivel
+                modo_normalizado != "listening" or self._esta_visivel
             ):
                 return
             self._modo_solicitado = modo_normalizado
@@ -1983,8 +1989,8 @@ class OverlayFlutuanteNativo:
             if self._painel is None or self._visao is None:
                 return
 
-            if modo_normalizado in ("listening", "processing"):
-                if modo_normalizado == "listening" and self._bolha_visivel:
+            if modo_normalizado == "listening":
+                if self._bolha_visivel:
                     if self._visao_bolha is not None:
                         self._visao_bolha.ocultar_imediato()
                     if self._painel_bolha is not None:
@@ -1992,13 +1998,28 @@ class OverlayFlutuanteNativo:
                         self._painel_bolha.orderOut_(None)
                     self._bolha_visivel = False
                 self._reposicionar_painel_se_necessario()
-                self._visao.definir_modo_visual(modo_normalizado)
+                self._visao.definir_modo_visual("listening")
                 if self._visao_topo is not None:
-                    self._visao_topo.definir_modo(modo_normalizado)
+                    self._visao_topo.definir_modo("listening")
                 self._painel.orderFrontRegardless()
                 if self._painel_topo is not None:
                     self._painel_topo.orderFrontRegardless()
                 self._esta_visivel = True
+                self._evento_atividade.set()
+            elif modo_normalizado == "processing":
+                # Durante transcrição, exibe apenas o ponto superior; linhas centrais somem.
+                if self._visao_topo is not None:
+                    self._visao_topo.definir_modo("processing")
+                if self._painel_topo is not None:
+                    self._reafirmar_painel_frente(
+                        self._painel_topo,
+                        _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
+                    )
+                if self._esta_visivel:
+                    self._visao.definir_modo_visual("idle")
+                else:
+                    self._visao.forcar_ocultacao_imediata()
+                    self._painel.orderOut_(None)
                 self._evento_atividade.set()
             else:
                 if self._visao_topo is not None:
@@ -2013,7 +2034,7 @@ class OverlayFlutuanteNativo:
                     self._evento_atividade.set()
                 else:
                     self._visao.forcar_ocultacao_imediata()
-                    if not self._bolha_visivel:
+                    if not self._bolha_visivel and not self._toast_visivel:
                         self._evento_atividade.clear()
 
         _executar_na_thread_principal(_aplicar_modo_interface)
