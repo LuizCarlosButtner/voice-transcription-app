@@ -1,4 +1,6 @@
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import config
@@ -6,6 +8,80 @@ import config
 ROTULO_AGENTE = "com.luizcarlos.voicetranscription"
 DIRETORIO_AGENTES_LANCAMENTO = Path.home() / "Library" / "LaunchAgents"
 ARQUIVO_PLIST = DIRETORIO_AGENTES_LANCAMENTO / f"{ROTULO_AGENTE}.plist"
+
+
+def obter_pacote_app() -> Path:
+    """Retorna o diretório `.app` correspondente ao executável ativo."""
+    return obter_executavel_app().parent.parent.parent
+
+
+def servico_launchd_carregado() -> bool:
+    """Verifica se o LaunchAgent do aplicativo está registrado na sessão gráfica atual."""
+    try:
+        alvo = f"gui/{os.getuid()}/{ROTULO_AGENTE}"
+        resultado = subprocess.run(
+            ["launchctl", "print", alvo],
+            capture_output=True,
+            timeout=3.0,
+            check=False,
+        )
+        return resultado.returncode == 0
+    except Exception:
+        return False
+
+
+def disparar_reinicio_servico(porta_ativa: int) -> str:
+    """
+    Dispara o reinício real e confiável do aplicativo no macOS:
+    1. Se estiver sob o LaunchAgent (`launchd`), executa `launchctl kickstart -k`
+       em sessão desacoplada para que o próprio `launchd` encerre e relance o app.
+    2. Fora do `launchd`, usa `open -n VoiceTranscription.app` (via LaunchServices,
+       que sobrevive ao encerramento do processo atual).
+    3. Em modo desenvolvimento sem `.app`, relança o script Python desacoplado.
+    """
+    if servico_launchd_carregado():
+        alvo = f"gui/{os.getuid()}/{ROTULO_AGENTE}"
+        subprocess.Popen(
+            ["launchctl", "kickstart", "-k", alvo],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "launchd"
+
+    pacote_app = obter_pacote_app()
+    meu_pid = os.getpid()
+    if pacote_app.exists() and pacote_app.suffix == ".app":
+        caminho_escapado = str(pacote_app).replace("'", "'\\''")
+        comando_shell = (
+            f"sleep 0.6; "
+            f"for p in $(lsof -ti :{int(porta_ativa)} 2>/dev/null); do "
+            f"[ \"$p\" != \"{meu_pid}\" ] && kill -9 \"$p\" 2>/dev/null || true; "
+            f"done; "
+            f"open -n '{caminho_escapado}'"
+        )
+        subprocess.Popen(
+            ["sh", "-c", comando_shell],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return "open_app"
+
+    script_principal = Path(__file__).resolve().parent / "main.py"
+    python_escapado = str(sys.executable).replace("'", "'\\''")
+    script_escapado = str(script_principal).replace("'", "'\\''")
+    comando_shell = f"sleep 0.6; exec '{python_escapado}' '{script_escapado}'"
+    subprocess.Popen(
+        ["sh", "-c", comando_shell],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return "python_direto"
 
 
 def obter_executavel_app() -> Path:

@@ -8,6 +8,7 @@ de áudios pendentes e execução sob demanda do protocolo de autoteste.
 
 import asyncio
 import datetime
+import os
 import subprocess
 import sys
 import threading
@@ -24,6 +25,7 @@ from PyObjCTools import AppHelper
 from autostart import (
     autoinicio_esta_instalado,
     desinstalar_autoinicio,
+    disparar_reinicio_servico,
     instalar_autoinicio,
     obter_executavel_app,
 )
@@ -785,7 +787,7 @@ class AplicativoBandejaVoz(rumps.App):
             subprocess.run(["open", str(caminho_readme)], check=False)
 
     def ao_clicar_reiniciar(self, _remetente) -> None:
-        """Reinicia o aplicativo respeitando a porta configurada e o executável empacotado."""
+        """Reinicia o aplicativo de verdade via launchd (`kickstart -k`) ou LaunchServices (`open -n`)."""
         configuracoes = obter_configuracoes()
         porta_ativa = int(configuracoes.porta)
 
@@ -800,18 +802,14 @@ class AplicativoBandejaVoz(rumps.App):
         if self.servico_ref is not None:
             self.servico_ref.parar_escuta()
 
-        executavel_app = obter_executavel_app()
-        if executavel_app.exists():
-            comando_inicio = f"'{executavel_app}'"
-        else:
-            script_principal = Path(__file__).resolve().parent / "main.py"
-            comando_inicio = f"'{sys.executable}' '{script_principal}'"
+        modo_reinicio = disparar_reinicio_servico(porta_ativa)
+        if modo_reinicio == "launchd":
+            # Não chama quit_application() (saída 0), pois KeepAlive usa SuccessfulExit=false.
+            # Caso o kickstart -k não encerre imediatamente, saída 1 garante relançamento pelo launchd.
+            if hasattr(AppHelper, "callLater"):
+                AppHelper.callLater(1.5, lambda: os._exit(1))
+            return
 
-        comando_shell = (
-            f"kill $(lsof -ti :{porta_ativa}) 2>/dev/null || true; "
-            f"sleep 0.5; {comando_inicio} &"
-        )
-        subprocess.Popen(["sh", "-c", comando_shell])
         rumps.quit_application()
 
     def ao_clicar_sair(self, _remetente) -> None:

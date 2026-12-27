@@ -167,3 +167,40 @@ def test_cacador_input_v2_prosemirror_e_penalizacao_sidebar(monkeypatch: pytest.
 
     monkeypatch.setattr(active_app.AS, "AXUIElementCopyAttributeValue", copiar_sim)
     assert active_app.eh_elemento_editavel(ElementoProseMirror()) is True
+
+
+def test_reiniciar_servico_usa_launchctl_kickstart_e_fallback_open_app(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Garante reinício real via `launchctl kickstart -k` (launchd) e fallback `open -n` desacoplado."""
+    import autostart
+
+    chamadas_popen: list[tuple[list[str], dict]] = []
+
+    def popen_simulado(comando, **kwargs):
+        chamadas_popen.append((list(comando), dict(kwargs)))
+        return object()
+
+    monkeypatch.setattr(autostart.subprocess, "Popen", popen_simulado)
+
+    # Caminho 1: sob LaunchAgent -> usa launchctl kickstart -k com start_new_session=True
+    monkeypatch.setattr(autostart, "servico_launchd_carregado", lambda: True)
+    modo_1 = autostart.disparar_reinicio_servico(8100)
+    assert modo_1 == "launchd"
+    cmd_1, kw_1 = chamadas_popen[-1]
+    assert cmd_1[0:3] == ["launchctl", "kickstart", "-k"]
+    assert autostart.ROTULO_AGENTE in cmd_1[3]
+    assert kw_1.get("start_new_session") is True
+
+    # Caminho 2: fora do launchd com pacote .app -> usa `open -n` em sessão desacoplada
+    pacote_fake = tmp_path / "VoiceTranscription.app"
+    pacote_fake.mkdir()
+    monkeypatch.setattr(autostart, "servico_launchd_carregado", lambda: False)
+    monkeypatch.setattr(autostart, "obter_pacote_app", lambda: pacote_fake)
+    modo_2 = autostart.disparar_reinicio_servico(8100)
+    assert modo_2 == "open_app"
+    cmd_2, kw_2 = chamadas_popen[-1]
+    assert cmd_2[0:2] == ["sh", "-c"]
+    assert "open -n" in cmd_2[2]
+    assert str(pacote_fake) in cmd_2[2]
+    assert kw_2.get("start_new_session") is True
