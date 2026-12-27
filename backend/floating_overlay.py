@@ -34,8 +34,11 @@ LARGURA_PADRAO_OVERLAY = 220.0
 ALTURA_PADRAO_OVERLAY = 220.0
 TAMANHO_PONTO_TOPO = 22.0
 TAMANHO_BOLHA_RECUPERACAO = 52.0
-DURACAO_PADRAO_BOLHA_SEGUNDOS = 20.0
+DURACAO_PADRAO_BOLHA_SEGUNDOS = 40.0
 DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
+LARGURA_TOAST = 296.0
+ALTURA_TOAST = 56.0
+DURACAO_PADRAO_TOAST_SEGUNDOS = 2.8
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
 INTERVALO_QUADRO_SEGUNDOS = 1.0 / 50.0
@@ -133,15 +136,30 @@ def _obter_quadro_ponto_topo(tamanho: float = TAMANHO_PONTO_TOPO):
     return NSMakeRect(posicao_x, posicao_y, tamanho, tamanho)
 
 
-def _obter_quadro_bolha_recuperacao(tamanho: float = TAMANHO_BOLHA_RECUPERACAO):
-    """Calcula o retângulo discreto no canto superior direito seguro para a bolha de 20s."""
+def _obter_quadro_toast(
+    largura: float = LARGURA_TOAST,
+    altura: float = ALTURA_TOAST,
+):
+    """Calcula a posição do toast nativo no canto superior direito da tela ativa."""
     tela_ativa = _obter_tela_ativa()
     if tela_ativa is None:
-        return NSMakeRect(1180.0, 770.0, tamanho, tamanho)
+        return NSMakeRect(940.0, 760.0, largura, altura)
 
     quadro_tela = tela_ativa.frame()
-    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - tamanho - 14.0
-    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 34.0
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - largura - 16.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - altura - 34.0
+    return NSMakeRect(posicao_x, posicao_y, largura, altura)
+
+
+def _obter_quadro_bolha_recuperacao(tamanho: float = TAMANHO_BOLHA_RECUPERACAO):
+    """Calcula o retângulo discreto no canto superior direito abaixo do slot do toast (40s)."""
+    tela_ativa = _obter_tela_ativa()
+    if tela_ativa is None:
+        return NSMakeRect(1180.0, 700.0, tamanho, tamanho)
+
+    quadro_tela = tela_ativa.frame()
+    posicao_x = quadro_tela.origin.x + quadro_tela.size.width - tamanho - 16.0
+    posicao_y = quadro_tela.origin.y + quadro_tela.size.height - tamanho - 98.0
     return NSMakeRect(posicao_x, posicao_y, tamanho, tamanho)
 
 
@@ -408,6 +426,76 @@ class VisaoOverlayBrilhoDifuso(NSView):
         Quartz.CGContextStrokePath(contexto_cg)
         Quartz.CGContextRestoreGState(contexto_cg)
 
+    def _desenhar_barras_gemini_brancas(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo_decorrido: float,
+        nivel_voz: float,
+        modo: str,
+        opacidade_escala: float = 1.0,
+        fator_escala: float = 1.0,
+    ) -> None:
+        """
+        Renderiza 13 barras verticais em branco puro (#FFFFFF) estilo Gemini Live,
+        sem cápsula, sem fundo e sem borda, atingindo ~82px de altura (~1 dedo) no centro.
+        """
+        total_barras = 13
+        largura_barra = 4.4 * fator_escala
+        espacamento = 6.2 * fator_escala
+        largura_total = (total_barras * largura_barra) + ((total_barras - 1) * espacamento)
+        inicio_x = centro_x - (largura_total * 0.5)
+        altura_max = 82.0 * fator_escala
+        altura_min = 12.0 * fator_escala
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        # Sombra difusa suave apenas atrás das barras para legibilidade em telas brancas
+        cor_sombra = Quartz.CGColorCreate(
+            self._espaco_cor,
+            (0.0, 0.0, 0.0, 0.36 * opacidade_escala),
+        )
+        Quartz.CGContextSetShadowWithColor(
+            contexto_cg,
+            Quartz.CGSizeMake(0.0, -1.0),
+            5.0,
+            cor_sombra,
+        )
+
+        for idx in range(total_barras):
+            distancia_centro = abs(idx - (total_barras - 1) * 0.5) / ((total_barras - 1) * 0.5)
+            envelope_arco = max(0.22, 1.0 - (distancia_centro ** 1.35) * 0.72)
+
+            if modo == "listening":
+                onda_a = 0.5 + 0.5 * math.sin(tempo_decorrido * 8.2 - idx * 0.68)
+                onda_b = 0.5 + 0.5 * math.cos(tempo_decorrido * 4.6 + idx * 0.88)
+                pulso_base = 0.24 + (0.76 * nivel_voz)
+                energia = _limitar_intervalo(
+                    pulso_base * (0.48 + 0.32 * onda_a + 0.20 * onda_b) * envelope_arco,
+                    0.08,
+                    1.0,
+                )
+            else:
+                # Onda contínua elegante em branco puro durante transcrição
+                onda_proc = 0.5 + 0.5 * math.sin(tempo_decorrido * 5.8 - idx * 0.58)
+                energia = _limitar_intervalo(
+                    (0.22 + 0.64 * onda_proc) * envelope_arco,
+                    0.10,
+                    0.92,
+                )
+
+            alt = altura_min + (altura_max - altura_min) * energia
+            bx = inicio_x + idx * (largura_barra + espacamento)
+            by = centro_y - (alt * 0.5)
+            alfa_barra = (0.78 + 0.22 * energia) * opacidade_escala
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, alfa_barra)
+            self._adicionar_retangulo_arredondado(
+                contexto_cg, bx, by, largura_barra, alt, largura_barra * 0.5
+            )
+            Quartz.CGContextFillPath(contexto_cg)
+
+        Quartz.CGContextRestoreGState(contexto_cg)
+
     def _desenhar_modo_ouvindo(
         self,
         contexto_cg,
@@ -416,37 +504,16 @@ class VisaoOverlayBrilhoDifuso(NSView):
         tempo_decorrido: float,
         nivel_voz: float,
     ) -> None:
-        """Desenha cápsula SuperWhisper com LED vermelho pulsante, microfone e barras de voz."""
-        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
-            contexto_cg, centro_x, centro_y, opacidade_escala=1.0
-        )
-        pulso = 0.5 + 0.5 * math.sin(tempo_decorrido * 3.8)
-        cx_led = pos_x + 20.0
-        self._desenhar_gradiente_radial(
+        """Renderiza apenas as ondas brancas puras estilo Gemini (sem caixa nem borda)."""
+        self._desenhar_barras_gemini_brancas(
             contexto_cg,
-            cx_led,
-            centro_y,
-            0.0,
-            11.0 + nivel_voz * 5.0,
-            [
-                (0.0, 239.0, 68.0, 68.0, 0.48 + 0.25 * pulso),
-                (0.55, 220.0, 38.0, 38.0, 0.16),
-                (1.0, 220.0, 38.0, 38.0, 0.0),
-            ],
-        )
-        Quartz.CGContextSetRGBFillColor(contexto_cg, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.96)
-        Quartz.CGContextAddArc(contexto_cg, cx_led, centro_y, 4.8 + nivel_voz * 0.9, 0.0, 2.0 * math.pi, 0)
-        Quartz.CGContextFillPath(contexto_cg)
-
-        self._desenhar_icone_microfone(contexto_cg, pos_x + 39.0, centro_y, opacidade_escala=1.0)
-        self._desenhar_barras_onda_superwhisper(
-            contexto_cg,
-            inicio_x=pos_x + 56.0,
+            centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=tempo_decorrido,
             nivel_voz=nivel_voz,
             modo="listening",
             opacidade_escala=1.0,
+            fator_escala=1.0,
         )
 
     def _desenhar_modo_processando(
@@ -456,35 +523,16 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         tempo_decorrido: float,
     ) -> None:
-        """Desenha cápsula SuperWhisper âmbar com spinner giratório e barras em processamento."""
-        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
-            contexto_cg, centro_x, centro_y, opacidade_escala=1.0
-        )
-        cx_spin = pos_x + 24.0
-        angulo_inicial = -(tempo_decorrido * 4.4) % (2.0 * math.pi)
-        angulo_final = angulo_inicial - (math.pi * 0.85)
-        raio_arco = 7.5
-
-        Quartz.CGContextSaveGState(contexto_cg)
-        Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
-        Quartz.CGContextSetLineWidth(contexto_cg, 1.8)
-        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0, 0.24)
-        Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, raio_arco, 0.0, 2.0 * math.pi, 0)
-        Quartz.CGContextStrokePath(contexto_cg)
-
-        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.95)
-        Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, raio_arco, angulo_inicial, angulo_final, 1)
-        Quartz.CGContextStrokePath(contexto_cg)
-        Quartz.CGContextRestoreGState(contexto_cg)
-
-        self._desenhar_barras_onda_superwhisper(
+        """Renderiza ondas brancas puras em movimento fluido durante o processamento."""
+        self._desenhar_barras_gemini_brancas(
             contexto_cg,
-            inicio_x=pos_x + 56.0,
+            centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=tempo_decorrido,
-            nivel_voz=0.35,
+            nivel_voz=0.45,
             modo="processing",
             opacidade_escala=1.0,
+            fator_escala=1.0,
         )
 
     def _desenhar_modo_esvaindo(
@@ -494,27 +542,21 @@ class VisaoOverlayBrilhoDifuso(NSView):
         centro_y: float,
         progresso: float,
     ) -> None:
-        """Dissolução elegante em 0.35s com contração suave da cápsula até desaparecer."""
+        """Dissolução elegante em 0.35s contraindo as ondas brancas até desaparecer."""
         progresso_seguro = _limitar_intervalo(progresso, 0.0, 1.0)
         fator_exponencial = math.exp(-3.6 * progresso_seguro) * (1.0 - progresso_seguro)
         if fator_exponencial <= 0.01:
             return
-        fator_contracao = 1.0 - (0.14 * (progresso_seguro ** 1.15))
-        pos_x, _pos_y, _largura, _altura = self._desenhar_capsula_base(
+        fator_contracao = 1.0 - (0.28 * (progresso_seguro ** 1.15))
+        self._desenhar_barras_gemini_brancas(
             contexto_cg,
-            centro_x,
-            centro_y,
-            opacidade_escala=fator_exponencial,
-            fator_escala=fator_contracao,
-        )
-        self._desenhar_barras_onda_superwhisper(
-            contexto_cg,
-            inicio_x=pos_x + 56.0 * fator_contracao,
+            centro_x=centro_x,
             centro_y=centro_y,
             tempo_decorrido=0.0,
             nivel_voz=self._nivel_congelado,
             modo=self._modo_anterior_ativo,
             opacidade_escala=fator_exponencial,
+            fator_escala=fator_contracao,
         )
 
     def drawRect_(self, retangulo_sujo):
@@ -917,6 +959,230 @@ class VisaoBolhaRecuperacao(NSView):
         Quartz.CGContextRestoreGState(contexto_cg)
 
 
+class VisaoToastNotificacao(NSView):
+    """
+    Pop-up toast minimalista no canto superior direito exibindo estados imediatos
+    ('Gravando áudio', 'Transcrevendo áudio...', 'Texto inserido', avisos).
+    """
+
+    def initWithFrame_(self, quadro):
+        self = objc.super(VisaoToastNotificacao, self).initWithFrame_(quadro)
+        if self is None:
+            return None
+        self._ativo = False
+        self._persistente = False
+        self._titulo = ""
+        self._subtitulo = ""
+        self._tipo = "info"
+        self._duracao_segundos = DURACAO_PADRAO_TOAST_SEGUNDOS
+        self._instante_inicio = 0.0
+        self._instante_saida = 0.0
+        self._saindo = False
+        self._espaco_cor = Quartz.CGColorSpaceCreateDeviceRGB()
+        return self
+
+    def isOpaque(self):
+        return False
+
+    @objc.python_method
+    def exibir(
+        self,
+        titulo: str,
+        subtitulo: str = "",
+        tipo: str = "info",
+        duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
+        persistente: bool = False,
+    ) -> None:
+        self._titulo = str(titulo or "").strip()
+        self._subtitulo = str(subtitulo or "").strip()
+        self._tipo = str(tipo or "info").strip().lower()
+        self._persistente = bool(persistente)
+        self._duracao_segundos = max(0.8, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
+        self._instante_inicio = time.monotonic()
+        self._instante_saida = 0.0
+        self._saindo = False
+        self._ativo = True
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def iniciar_saida(self) -> None:
+        if not self._ativo or self._saindo:
+            return
+        self._persistente = False
+        self._saindo = True
+        self._instante_saida = time.monotonic()
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def ocultar_imediato(self) -> None:
+        self._ativo = False
+        self._saindo = False
+        self._persistente = False
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def atualizar_animacao(self) -> bool:
+        if not self._ativo:
+            return False
+        agora = time.monotonic()
+        if self._saindo:
+            if (agora - self._instante_saida) >= 0.25:
+                self._ativo = False
+                self._saindo = False
+                self.setNeedsDisplay_(True)
+                return False
+            self.setNeedsDisplay_(True)
+            return True
+        if not self._persistente and (agora - self._instante_inicio) >= self._duracao_segundos:
+            self.iniciar_saida()
+            return True
+        self.setNeedsDisplay_(True)
+        return True
+
+    @objc.python_method
+    def _desenhar_icone_toast(
+        self,
+        contexto_cg,
+        centro_x: float,
+        centro_y: float,
+        tempo: float,
+        opacidade: float,
+    ) -> None:
+        Quartz.CGContextSaveGState(contexto_cg)
+        if self._tipo == "gravando":
+            # 3 barras brancas puras pulsando
+            for i, dx in enumerate((-5.0, 0.0, 5.0)):
+                pulso = 0.5 + 0.5 * math.sin(tempo * 7.5 - i * 0.9)
+                alt = 5.0 + 10.0 * pulso
+                caminho = Quartz.CGPathCreateWithRoundedRect(
+                    Quartz.CGRectMake(centro_x + dx - 1.4, centro_y - alt * 0.5, 2.8, alt),
+                    1.4,
+                    1.4,
+                    None,
+                )
+                Quartz.CGContextAddPath(contexto_cg, caminho)
+                Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.96 * opacidade)
+                Quartz.CGContextFillPath(contexto_cg)
+        elif self._tipo == "transcrevendo":
+            ang_ini = -(tempo * 5.0) % (2.0 * math.pi)
+            ang_fim = ang_ini - math.pi * 1.15
+            Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.9)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.22 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextStrokePath(contexto_cg)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.95 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, ang_ini, ang_fim, 1)
+            Quartz.CGContextStrokePath(contexto_cg)
+        elif self._tipo == "sucesso":
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0, 0.95 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
+        elif self._tipo in ("aviso", "erro"):
+            r, g, b = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) if self._tipo == "aviso" else (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
+            Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.95 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
+        else:
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.85 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 5.2, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    def drawRect_(self, _retangulo_sujo):
+        contexto_atual = NSGraphicsContext.currentContext()
+        if contexto_atual is None:
+            return
+        contexto_cg = contexto_atual.CGContext()
+        limites = self.bounds()
+        Quartz.CGContextClearRect(contexto_cg, limites)
+        if not self._ativo:
+            return
+
+        agora = time.monotonic()
+        decorrido = max(0.0, agora - self._instante_inicio)
+        if self._saindo:
+            prog_saida = _limitar_intervalo((agora - self._instante_saida) / 0.25, 0.0, 1.0)
+            opacidade = 1.0 - prog_saida
+        else:
+            opacidade = _limitar_intervalo(decorrido / 0.16, 0.0, 1.0)
+
+        if opacidade <= 0.01:
+            return
+
+        margem = 4.0
+        largura_card = float(limites.size.width) - (margem * 2.0)
+        altura_card = float(limites.size.height) - (margem * 2.0)
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
+        caminho_card = Quartz.CGPathCreateWithRoundedRect(
+            Quartz.CGRectMake(margem, margem, largura_card, altura_card),
+            12.0,
+            12.0,
+            None,
+        )
+        Quartz.CGContextAddPath(contexto_cg, caminho_card)
+        Quartz.CGContextSetRGBFillColor(
+            contexto_cg, 15.0 / 255.0, 17.0 / 255.0, 22.0 / 255.0, 0.92 * opacidade
+        )
+        Quartz.CGContextFillPath(contexto_cg)
+
+        caminho_borda = Quartz.CGPathCreateWithRoundedRect(
+            Quartz.CGRectMake(margem + 0.5, margem + 0.5, largura_card - 1.0, altura_card - 1.0),
+            12.0,
+            12.0,
+            None,
+        )
+        Quartz.CGContextAddPath(contexto_cg, caminho_borda)
+        Quartz.CGContextSetLineWidth(contexto_cg, 1.0)
+        Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.16 * opacidade)
+        Quartz.CGContextStrokePath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+        self._desenhar_icone_toast(
+            contexto_cg,
+            centro_x=margem + 22.0,
+            centro_y=float(limites.size.height) * 0.5,
+            tempo=decorrido,
+            opacidade=opacidade,
+        )
+
+        # Renderiza título e subtítulo nítidos via NSAttributedString
+        try:
+            cor_titulo = NSColor.colorWithCalibratedWhite_alpha_(0.98, opacidade)
+            fonte_titulo = AppKit.NSFont.systemFontOfSize_weight_(12.5, 0.4)
+            atributos_titulo = {
+                AppKit.NSFontAttributeName: fonte_titulo,
+                AppKit.NSForegroundColorAttributeName: cor_titulo,
+            }
+            texto_titulo = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                self._titulo, atributos_titulo
+            )
+            largura_texto = largura_card - 52.0
+            if self._subtitulo:
+                texto_titulo.drawInRect_(NSMakeRect(margem + 40.0, margem + 24.0, largura_texto, 18.0))
+                cor_sub = NSColor.colorWithCalibratedWhite_alpha_(0.72, opacidade)
+                fonte_sub = AppKit.NSFont.systemFontOfSize_weight_(10.5, 0.0)
+                atributos_sub = {
+                    AppKit.NSFontAttributeName: fonte_sub,
+                    AppKit.NSForegroundColorAttributeName: cor_sub,
+                }
+                sub_cortado = (
+                    self._subtitulo[:42] + "..."
+                    if len(self._subtitulo) > 45
+                    else self._subtitulo
+                )
+                texto_sub = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                    sub_cortado, atributos_sub
+                )
+                texto_sub.drawInRect_(NSMakeRect(margem + 40.0, margem + 7.0, largura_texto, 16.0))
+            else:
+                texto_titulo.drawInRect_(NSMakeRect(margem + 40.0, margem + 14.0, largura_texto, 20.0))
+        except Exception:
+            pass
+
+
 class ObservadorEspacoAtivo(NSObject):
     """Observa trocas de aplicativo/Space no macOS e mantém os painéis na frente."""
 
@@ -945,9 +1211,12 @@ class OverlayFlutuanteNativo:
         self._visao_topo: Optional[VisaoPontoStatusTopo] = None
         self._painel_bolha: Optional[NSPanel] = None
         self._visao_bolha: Optional[VisaoBolhaRecuperacao] = None
+        self._painel_toast: Optional[NSPanel] = None
+        self._visao_toast: Optional[VisaoToastNotificacao] = None
         self._observador_espaco: Optional[ObservadorEspacoAtivo] = None
         self._esta_visivel = False
         self._bolha_visivel = False
+        self._toast_visivel = False
         self._inicializado = False
         self._modo_solicitado = "idle"
         self._trava = threading.Lock()
@@ -1034,6 +1303,8 @@ class OverlayFlutuanteNativo:
             self._reafirmar_painel_frente(self._painel_topo)
         if self._modo_solicitado in ("listening", "processing"):
             self._reafirmar_painel_frente(self._painel)
+        if self._toast_visivel and self._painel_toast is not None:
+            self._reafirmar_painel_frente(self._painel_toast)
         if self._bolha_visivel and self._painel_bolha is not None:
             self._reafirmar_painel_frente(self._painel_bolha)
 
@@ -1052,6 +1323,8 @@ class OverlayFlutuanteNativo:
             and self._visao is not None
             and self._painel_bolha is not None
             and self._visao_bolha is not None
+            and self._painel_toast is not None
+            and self._visao_toast is not None
         ):
             return
 
@@ -1084,12 +1357,21 @@ class OverlayFlutuanteNativo:
             )
             painel_bolha.setContentView_(visao_bolha)
 
+            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST)
+            painel_toast = self._configurar_painel_flutuante(quadro_toast)
+            visao_toast = VisaoToastNotificacao.alloc().initWithFrame_(
+                NSMakeRect(0.0, 0.0, LARGURA_TOAST, ALTURA_TOAST)
+            )
+            painel_toast.setContentView_(visao_toast)
+
             self._painel = painel
             self._visao = visao
             self._painel_topo = painel_topo
             self._visao_topo = visao_topo
             self._painel_bolha = painel_bolha
             self._visao_bolha = visao_bolha
+            self._painel_toast = painel_toast
+            self._visao_toast = visao_toast
             self._inicializado = True
             self._registrar_observadores_espaco()
         except Exception as erro:
@@ -1106,6 +1388,9 @@ class OverlayFlutuanteNativo:
         if self._painel_topo is not None:
             quadro_topo = _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO)
             self._painel_topo.setFrame_display_(quadro_topo, False)
+        if self._painel_toast is not None:
+            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST)
+            self._painel_toast.setFrame_display_(quadro_toast, False)
         if self._painel_bolha is not None:
             quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
             self._painel_bolha.setFrame_display_(quadro_bolha, False)
@@ -1139,12 +1424,23 @@ class OverlayFlutuanteNativo:
                     if self._visao_bolha is not None
                     else False
                 )
+                toast_ativo = (
+                    self._visao_toast.atualizar_animacao()
+                    if self._visao_toast is not None
+                    else False
+                )
 
                 if reafirmar and self._modo_solicitado in ("listening", "processing"):
                     self._reposicionar_painel_se_necessario()
                     self._painel.orderFrontRegardless()
                     if self._painel_topo is not None:
                         self._painel_topo.orderFrontRegardless()
+
+                if reafirmar and self._toast_visivel and toast_ativo and self._painel_toast is not None:
+                    self._painel_toast.setFrame_display_(
+                        _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST), False
+                    )
+                    self._painel_toast.orderFrontRegardless()
 
                 if reafirmar and self._bolha_visivel and bolha_ativa and self._painel_bolha is not None:
                     quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
@@ -1161,12 +1457,21 @@ class OverlayFlutuanteNativo:
                             _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO),
                         )
 
+                if not toast_ativo and self._toast_visivel and self._painel_toast is not None:
+                    self._painel_toast.orderOut_(None)
+                    self._toast_visivel = False
+
                 if not bolha_ativa and self._bolha_visivel and self._painel_bolha is not None:
                     self._painel_bolha.setIgnoresMouseEvents_(True)
                     self._painel_bolha.orderOut_(None)
                     self._bolha_visivel = False
 
-                if not continua_ativo and self._modo_solicitado == "idle" and not bolha_ativa:
+                if (
+                    not continua_ativo
+                    and self._modo_solicitado == "idle"
+                    and not bolha_ativa
+                    and not toast_ativo
+                ):
                     self._evento_atividade.clear()
 
             _executar_na_thread_principal(_atualizar_quadro_interface)
@@ -1252,6 +1557,48 @@ class OverlayFlutuanteNativo:
 
         _executar_na_thread_principal(_aplicar_modo_interface)
 
+    def exibir_toast(
+        self,
+        titulo: str,
+        subtitulo: str = "",
+        tipo: str = "info",
+        duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
+        persistente: bool = False,
+    ) -> None:
+        """Exibe pop-up toast flutuante no canto superior direito sem roubar foco."""
+        if not (titulo or "").strip():
+            return
+        self.iniciar()
+
+        def _mostrar_toast_interface() -> None:
+            self._garantir_painel_na_thread_principal()
+            if self._painel_toast is None or self._visao_toast is None:
+                return
+            self._painel_toast.setFrame_display_(
+                _obter_quadro_toast(LARGURA_TOAST, ALTURA_TOAST), False
+            )
+            self._visao_toast.exibir(
+                titulo=titulo,
+                subtitulo=subtitulo,
+                tipo=tipo,
+                duracao_segundos=duracao_segundos,
+                persistente=persistente,
+            )
+            self._painel_toast.orderFrontRegardless()
+            self._toast_visivel = True
+            self._evento_atividade.set()
+
+        _executar_na_thread_principal(_mostrar_toast_interface)
+
+    def ocultar_toast(self) -> None:
+        """Inicia saída suave do toast nativo se estiver visível."""
+        def _ocultar_toast_interface() -> None:
+            if self._visao_toast is not None and self._toast_visivel:
+                self._visao_toast.iniciar_saida()
+                self._evento_atividade.set()
+
+        _executar_na_thread_principal(_ocultar_toast_interface)
+
     def exibir_bolha_recuperacao(
         self,
         texto: str,
@@ -1318,11 +1665,16 @@ class OverlayFlutuanteNativo:
                 self._visao_topo.definir_modo("idle")
             if self._visao_bolha is not None:
                 self._visao_bolha.ocultar_imediato()
+            if self._visao_toast is not None:
+                self._visao_toast.ocultar_imediato()
             if self._painel is not None and self._esta_visivel:
                 self._painel.orderOut_(None)
                 if self._painel_topo is not None:
                     self._painel_topo.orderOut_(None)
                 self._esta_visivel = False
+            if self._painel_toast is not None and self._toast_visivel:
+                self._painel_toast.orderOut_(None)
+                self._toast_visivel = False
             if self._painel_bolha is not None and self._bolha_visivel:
                 self._painel_bolha.setIgnoresMouseEvents_(True)
                 self._painel_bolha.orderOut_(None)

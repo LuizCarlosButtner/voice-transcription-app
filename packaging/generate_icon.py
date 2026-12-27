@@ -5,122 +5,43 @@ from PIL import Image, ImageDraw
 
 
 def gerar_icone_aplicativo(caminho_saida_icns: Path) -> None:
-    """Gera o arquivo de ícone `.icns` do aplicativo para macOS em múltiplas resoluções."""
+    """Gera o arquivo de ícone `.icns` minimalista com ondas brancas puras estilo Gemini."""
     diretorio_conjunto_icones = caminho_saida_icns.parent / "AppIcon.iconset"
     diretorio_conjunto_icones.mkdir(parents=True, exist_ok=True)
 
-    # Cria tela base 1024x1024 com canal alfa transparente
     dimensao_base = 1024
     imagem_base = Image.new("RGBA", (dimensao_base, dimensao_base), (0, 0, 0, 0))
     desenhador = ImageDraw.Draw(imagem_base)
 
-    # 1. Quadro arredondado de fundo no padrão macOS
-    x_inicial, y_inicial, x_final, y_final = 60, 60, 964, 964
-    raio_canto = 210
-
-    # Fundo escuro azulado e índigo profundo
+    # Fundo grafite fosco elegante no padrão macOS Sequoia
     desenhador.rounded_rectangle(
-        [x_inicial, y_inicial, x_final, y_final],
-        radius=raio_canto,
-        fill=(28, 25, 75, 255),
-        outline=(99, 102, 241, 180),
-        width=8,
+        [72, 72, 952, 952],
+        radius=216,
+        fill=(14, 16, 20, 255),
+        outline=(255, 255, 255, 42),
+        width=6,
     )
 
-    # Círculo de brilho central
-    desenhador.ellipse([260, 260, 764, 764], fill=(49, 46, 129, 255))
+    # 9 barras verticais brancas puras em arco orgânico estilo Gemini Voice
+    alturas_relativas = [0.20, 0.36, 0.56, 0.78, 0.96, 0.78, 0.56, 0.36, 0.20]
+    largura_barra = 46
+    espacamento = 30
+    total_barras = len(alturas_relativas)
+    largura_total = (total_barras * largura_barra) + ((total_barras - 1) * espacamento)
+    inicio_x = (dimensao_base - largura_total) // 2
+    centro_y = dimensao_base // 2
+    altura_maxima = 520
 
-    # 2. Desenho da cápsula central do microfone
-    centro_x, centro_y = 512, 450
-    largura_microfone, altura_microfone = 140, 260
-    desenhador.rounded_rectangle(
-        [
-            centro_x - largura_microfone // 2,
-            centro_y - altura_microfone // 2,
-            centro_x + largura_microfone // 2,
-            centro_y + altura_microfone // 2,
-        ],
-        radius=70,
-        fill=(245, 245, 255, 255),
-    )
-
-    # Grelha horizontal sutil na cápsula do microfone
-    for deslocamento_y in (-40, 0, 40):
-        desenhador.line(
-            [
-                centro_x - largura_microfone // 2 + 20,
-                centro_y + deslocamento_y,
-                centro_x + largura_microfone // 2 - 20,
-                centro_y + deslocamento_y,
-            ],
-            fill=(180, 185, 220, 255),
-            width=6,
+    for indice, proporcao in enumerate(alturas_relativas):
+        altura_barra = max(largura_barra, int(altura_maxima * proporcao))
+        x0 = inicio_x + indice * (largura_barra + espacamento)
+        y0 = centro_y - altura_barra // 2
+        desenhador.rounded_rectangle(
+            [x0, y0, x0 + largura_barra, y0 + altura_barra],
+            radius=largura_barra // 2,
+            fill=(255, 255, 255, 255),
         )
 
-    # Arco de suporte do microfone
-    largura_arco = 230
-    desenhador.arc(
-        [
-            centro_x - largura_arco // 2,
-            centro_y - 20,
-            centro_x + largura_arco // 2,
-            centro_y + 190,
-        ],
-        start=0,
-        end=180,
-        fill=(255, 255, 255, 255),
-        width=24,
-    )
-
-    # Haste vertical e base inferior do microfone
-    desenhador.line(
-        [centro_x, centro_y + 190, centro_x, centro_y + 280],
-        fill=(255, 255, 255, 255),
-        width=24,
-    )
-    desenhador.rounded_rectangle(
-        [centro_x - 90, centro_y + 280, centro_x + 90, centro_y + 304],
-        radius=12,
-        fill=(255, 255, 255, 255),
-    )
-
-    # 3. Ondas acústicas radiantes nas laterais
-    cor_onda_primaria = (129, 140, 248, 230)
-    cor_onda_secundaria = (192, 132, 252, 200)
-
-    # Lateral esquerda
-    desenhador.arc(
-        [centro_x - 320, centro_y - 100, centro_x - 180, centro_y + 180],
-        start=110,
-        end=250,
-        fill=cor_onda_primaria,
-        width=18,
-    )
-    desenhador.arc(
-        [centro_x - 400, centro_y - 150, centro_x - 220, centro_y + 230],
-        start=115,
-        end=245,
-        fill=cor_onda_secundaria,
-        width=14,
-    )
-
-    # Lateral direita
-    desenhador.arc(
-        [centro_x + 180, centro_y - 100, centro_x + 320, centro_y + 180],
-        start=-70,
-        end=70,
-        fill=cor_onda_primaria,
-        width=18,
-    )
-    desenhador.arc(
-        [centro_x + 220, centro_y - 150, centro_x + 400, centro_y + 230],
-        start=-65,
-        end=65,
-        fill=cor_onda_secundaria,
-        width=14,
-    )
-
-    # 4. Exporta todas as resoluções exigidas pelo macOS
     resolucoes_icone = [
         (16, "icon_16x16.png"),
         (32, "icon_16x16@2x.png"),
@@ -140,18 +61,18 @@ def gerar_icone_aplicativo(caminho_saida_icns: Path) -> None:
         )
         imagem_redimensionada.save(diretorio_conjunto_icones / nome_arquivo, "PNG")
 
-    # 5. Converte o conjunto de imagens para `.icns` usando `iconutil`
-    comando_conversao = [
-        "iconutil",
-        "-c",
-        "icns",
-        str(diretorio_conjunto_icones),
-        "-o",
-        str(caminho_saida_icns),
-    ]
-    subprocess.run(comando_conversao, check=True)
+    subprocess.run(
+        [
+            "iconutil",
+            "-c",
+            "icns",
+            str(diretorio_conjunto_icones),
+            "-o",
+            str(caminho_saida_icns),
+        ],
+        check=True,
+    )
 
-    # Remove arquivos temporários após consolidar o `.icns`
     for arquivo_png in diretorio_conjunto_icones.glob("*.png"):
         arquivo_png.unlink()
     diretorio_conjunto_icones.rmdir()

@@ -3,374 +3,293 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="light dark">
-  <title>Voice Transcription — Painel de Controle</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%23dc2626%22 fill-opacity=%220.22%22/><circle cx=%2216%22 cy=%2216%22 r=%228%22 fill=%22%23ef4444%22/></svg>">
+  <meta name="color-scheme" content="dark">
+  <title>Voice Transcription — Estúdio</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230b0c0f%22/><rect x=%226%22 y=%2212%22 width=%223%22 height=%228%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2211%22 y=%228%22 width=%223%22 height=%2216%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2216%22 y=%225%22 width=%223%22 height=%2222%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2221%22 y=%229%22 width=%223%22 height=%2214%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2226%22 y=%2213%22 width=%222.5%22 height=%226%22 rx=%221.25%22 fill=%22%23ffffff%22/></svg>">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="tema-escuro">
   <a href="#conteudo-principal" class="atalho-conteudo visualmente-oculto">Pular para o conteúdo principal</a>
 
-  <!-- Cabeçalho Principal estilo macOS Sequoia -->
-  <header class="app-header">
-    <div class="header-container">
-      <div class="brand">
-        <div class="brand-icon-pulse" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="22"/>
-          </svg>
+  <div class="layout-shell">
+    <!-- Barra Lateral Fixa -->
+    <aside class="sidebar" aria-label="Navegação principal">
+      <div class="sidebar-marca">
+        <div class="marca-ondas" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
         </div>
-        <div class="brand-text">
-          <h1>Voice Transcription <span class="badge badge-version">v2.0</span></h1>
-          <p class="subtitle">Ditado Universal Nativo com Ajuste de Tom &amp; Caça Inteligente de Input</p>
+        <div>
+          <h1 class="marca-titulo">Voice Transcription</h1>
+          <p class="marca-sub">macOS · v3.0</p>
         </div>
       </div>
 
-      <div class="header-status">
+      <nav class="sidebar-nav" role="tablist" aria-label="Seções do painel">
+        <button type="button" class="tab-btn active" role="tab" id="aba-btn-estudio" aria-selected="true" aria-controls="tab-studio" data-tab="tab-studio">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 3v18M8 7v10M4 10v4M16 7v10M20 10v4"/>
+          </svg>
+          <span>Estúdio</span>
+        </button>
+
+        <button type="button" class="tab-btn" role="tab" id="aba-btn-historico" aria-selected="false" aria-controls="tab-history" data-tab="tab-history" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
+          </svg>
+          <span>Histórico</span>
+          <span class="tab-counter" id="tab-history-count">0</span>
+        </button>
+
+        <button type="button" class="tab-btn" role="tab" id="aba-btn-saude" aria-selected="false" aria-controls="tab-health" data-tab="tab-health" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+          <span>Saúde &amp; Motores</span>
+        </button>
+
+        <button type="button" class="tab-btn" role="tab" id="aba-btn-ajustes" aria-selected="false" aria-controls="tab-settings" data-tab="tab-settings" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Preferências</span>
+        </button>
+
+        <button type="button" class="tab-btn" role="tab" id="aba-btn-sobre" aria-selected="false" aria-controls="tab-about" data-tab="tab-about" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+          </svg>
+          <span>Guia</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-rodape">
         <div class="status-pill" id="daemon-connection-pill">
           <span class="status-dot dot-online" id="daemon-status-dot" aria-hidden="true"></span>
           <span class="status-label" id="daemon-status-text">Conectando...</span>
         </div>
+
         <div class="shortcut-pill" title="Atalho global configurado no macOS">
           <span class="shortcut-key" id="active-hotkey-badge">⌥ Option</span>
           <span class="shortcut-desc" id="active-mode-short-label">Híbrido</span>
         </div>
-        <button type="button" class="btn btn-icon" id="btn-refresh-all" aria-label="Sincronizar dados agora" title="Sincronizar dados agora">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
-            <path d="M3 3v5h5"/>
-            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
-            <path d="M16 16h5v5"/>
-          </svg>
+
+        <button type="button" class="btn btn-outline btn-sm btn-bloco" id="btn-refresh-all">
+          Sincronizar agora
         </button>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <!-- Conteúdo Principal -->
-  <main class="main-container" id="conteudo-principal" tabindex="-1">
-    <!-- Linha 1: Indicadores Rápidos -->
-    <section class="metrics-grid" aria-label="Resumo operacional">
-      <div class="metric-card">
-        <div class="metric-header">
-          <span class="metric-title">Provedor Primário</span>
-          <svg aria-hidden="true" class="metric-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-          </svg>
-        </div>
-        <div class="metric-value" id="metric-provider">Groq Cloud</div>
-        <div class="metric-sub" id="metric-provider-sub">whisper-large-v3-turbo</div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-header">
-          <span class="metric-title">Tom de Voz Ativo</span>
-          <svg aria-hidden="true" class="metric-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 20h9"/>
-            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-          </svg>
-        </div>
-        <div class="metric-value highlight" id="metric-active-tone">Verbatim</div>
-        <div class="metric-sub" id="metric-tone-sub">Fiel às palavras originais</div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-header">
-          <span class="metric-title">Permissões macOS</span>
-          <svg aria-hidden="true" class="metric-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-          </svg>
-        </div>
-        <div class="metric-tags">
-          <span class="badge" id="badge-perm-mic">Mic: ...</span>
-          <span class="badge" id="badge-perm-ax">AX: ...</span>
-          <span class="badge" id="badge-perm-input">Teclado: ...</span>
-        </div>
-        <div class="metric-sub" id="metric-front-app">App ativo: Detectando...</div>
-      </div>
-
-      <div class="metric-card">
-        <div class="metric-header">
-          <span class="metric-title">Sessões Gravadas</span>
-          <svg aria-hidden="true" class="metric-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="20" x2="18" y2="10"/>
-            <line x1="12" y1="20" x2="12" y2="4"/>
-            <line x1="6" y1="20" x2="6" y2="14"/>
-          </svg>
-        </div>
-        <div class="metric-value" id="metric-total-count">0</div>
-        <div class="metric-sub" id="metric-stats-detail">0 enviados · 0 erros</div>
-      </div>
-    </section>
-
-    <!-- Linha 2: Protocolo de Inicialização & Saúde do Sistema -->
-    <section class="diagnostico-card" id="painel-diagnostico-sistema" aria-labelledby="titulo-diagnostico">
-      <div class="diagnostico-cabecalho">
-        <div class="diagnostico-titulo-bloco">
-          <div class="diagnostico-linha-titulo">
-            <h2 id="titulo-diagnostico">Protocolo de Inicialização &amp; Saúde do Sistema</h2>
-            <span class="badge badge-neutral" id="diagnostico-resumo-badge">Verificando...</span>
-          </div>
-          <p class="section-desc" id="diagnostico-meta-tempo">Autoteste das 5 camadas críticas do serviço local no macOS.</p>
-        </div>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-executar-autoteste">
-          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-          </svg>
-          <span>Executar Autoteste Agora</span>
-        </button>
-      </div>
-
-      <div class="diagnostico-grade" id="grade-etapas-diagnostico" role="list">
-        <div class="etapa-saude-item" id="etapa-armazenamento_banco" role="listitem">
-          <div class="etapa-topo">
-            <span class="etapa-indicador" aria-hidden="true"></span>
-            <span class="etapa-nome">Armazenamento &amp; Banco</span>
-          </div>
-          <p class="etapa-detalhe">Aguardando leitura do SQLite...</p>
-        </div>
-
-        <div class="etapa-saude-item" id="etapa-chaves_provedores" role="listitem">
-          <div class="etapa-topo">
-            <span class="etapa-indicador" aria-hidden="true"></span>
-            <span class="etapa-nome">Chaves &amp; Provedores</span>
-          </div>
-          <p class="etapa-detalhe">Verificando credenciais STT/LLM...</p>
-        </div>
-
-        <div class="etapa-saude-item" id="etapa-permissoes_macos" role="listitem">
-          <div class="etapa-topo">
-            <span class="etapa-indicador" aria-hidden="true"></span>
-            <span class="etapa-nome">Permissões macOS</span>
-          </div>
-          <p class="etapa-detalhe">Microfone, AX e Entrada...</p>
-        </div>
-
-        <div class="etapa-saude-item" id="etapa-subsistema_audio" role="listitem">
-          <div class="etapa-topo">
-            <span class="etapa-indicador" aria-hidden="true"></span>
-            <span class="etapa-nome">Subsistema de Áudio</span>
-          </div>
-          <p class="etapa-detalhe">Sondando microfone físico...</p>
-        </div>
-
-        <div class="etapa-saude-item" id="etapa-escutador_atalho" role="listitem">
-          <div class="etapa-topo">
-            <span class="etapa-indicador" aria-hidden="true"></span>
-            <span class="etapa-nome">Escutador de Atalho</span>
-          </div>
-          <p class="etapa-detalhe">Validando listener global...</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Linha 3: Estúdio de Voz, Modos de Acionamento & Brilho Vermelho Difuso -->
-    <section class="studio-card" aria-labelledby="titulo-estudio">
-      <div class="studio-header">
-        <div>
-          <h2 id="titulo-estudio">Estúdio de Voz &amp; Estilo</h2>
-          <p class="section-desc">Escolha o modo de acionamento e o tom. O visualizador abaixo reage em tempo real tanto ao navegador quanto à tecla global do macOS.</p>
-        </div>
-        <div class="mode-indicator" id="mode-indicator-badge">
-          Modo ativo: <strong>Híbrido (Segurar ou Toque Rápido)</strong>
-        </div>
-      </div>
-
-      <!-- Seletor em Destaque dos 3 Modos de Acionamento -->
-      <div class="bloco-modos-estudio" role="group" aria-labelledby="rotulo-modos-estudio">
-        <div class="cabecalho-subsecao">
-          <span class="rotulo-subsecao" id="rotulo-modos-estudio">Modo de Acionamento Global</span>
-          <span class="dica-subsecao">Sincronizado instantaneamente com o atalho do sistema</span>
-        </div>
-        <div class="grade-modos-acionamento" id="seletor-modo-estudio">
-          <button type="button" class="cartao-modo-acionamento ativo" data-modo="hibrido" aria-pressed="true">
-            <div class="cartao-modo-topo">
-              <span class="cartao-modo-titulo">Híbrido</span>
-              <span class="cartao-modo-selo">Recomendado</span>
-            </div>
-            <p class="cartao-modo-desc">Segure para falar e solte para enviar; ou dê um toque rápido (&lt;0.35s) para travar ligado.</p>
-          </button>
-
-          <button type="button" class="cartao-modo-acionamento" data-modo="segurar" aria-pressed="false">
-            <div class="cartao-modo-topo">
-              <span class="cartao-modo-titulo">Segurar para Falar</span>
-              <span class="cartao-modo-selo">Push-and-Hold</span>
-            </div>
-            <p class="cartao-modo-desc">Grava estritamente enquanto a tecla estiver pressionada e envia sempre ao soltar.</p>
-          </button>
-
-          <button type="button" class="cartao-modo-acionamento" data-modo="alternar" aria-pressed="false">
-            <div class="cartao-modo-topo">
-              <span class="cartao-modo-titulo">Toque para Alternar</span>
-              <span class="cartao-modo-selo">Liga / Desliga</span>
-            </div>
-            <p class="cartao-modo-desc">1º toque inicia a gravação contínua com mãos livres; 2º toque encerra e insere.</p>
-          </button>
-        </div>
-      </div>
-
-      <!-- Grade de Tons de Voz -->
-      <div class="bloco-tons-estudio">
-        <div class="cabecalho-subsecao">
-          <span class="rotulo-subsecao">Tom da Escrita</span>
-          <span class="dica-subsecao">Reescrita contextual mantendo sua intenção original</span>
-        </div>
-        <div class="tones-grid" id="tones-selector-grid">
-          <button type="button" class="tone-card active" data-tone="verbatim" aria-pressed="true">
-            <div class="tone-card-top">
-              <span class="tone-icon-box" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/>
-                </svg>
-              </span>
-              <span class="tone-check">Ativo</span>
-            </div>
-            <div class="tone-title">Verbatim</div>
-            <div class="tone-tag">Sem Filtro</div>
-            <p class="tone-desc">Preserva suas palavras exatas sem censura, aplicando pontuação natural e maiúsculas.</p>
-          </button>
-
-          <button type="button" class="tone-card" data-tone="colloquial" aria-pressed="false">
-            <div class="tone-card-top">
-              <span class="tone-icon-box" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                </svg>
-              </span>
-              <span class="tone-check">Ativo</span>
-            </div>
-            <div class="tone-title">Coloquial</div>
-            <div class="tone-tag">Natural &amp; Fluido</div>
-            <p class="tone-desc">Suaviza hesitações de fala mantendo ritmo espontâneo para conversas e mensagens rápidas.</p>
-          </button>
-
-          <button type="button" class="tone-card" data-tone="semiformal" aria-pressed="false">
-            <div class="tone-card-top">
-              <span class="tone-icon-box" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
-                </svg>
-              </span>
-              <span class="tone-check">Ativo</span>
-            </div>
-            <div class="tone-title">Semiformal</div>
-            <div class="tone-tag">Profissional Diário</div>
-            <p class="tone-desc">Clareza, objetividade e cordialidade ideais para Slack, PRs, e-mails de equipe e notas.</p>
-          </button>
-
-          <button type="button" class="tone-card" data-tone="formal" aria-pressed="false">
-            <div class="tone-card-top">
-              <span class="tone-icon-box" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
-                </svg>
-              </span>
-              <span class="tone-check">Ativo</span>
-            </div>
-            <div class="tone-title">Formal</div>
-            <div class="tone-tag">Polido &amp; Executivo</div>
-            <p class="tone-desc">Estrutura culta e refinada para documentos oficiais, relatórios e comunicações externas.</p>
-          </button>
-        </div>
-      </div>
-
-      <!-- Barra de Tradução Instantânea PT -> EN -->
-      <div class="translation-feature-bar" id="translation-feature-bar">
-        <div class="translation-info">
-          <div class="translation-icon-svg" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="10"/>
-              <line x1="2" y1="12" x2="22" y2="12"/>
-              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-            </svg>
-          </div>
+    <!-- Palco Principal -->
+    <main class="palco-principal" id="conteudo-principal" tabindex="-1">
+      <!-- Aba 1: Estúdio -->
+      <section class="tab-content active" role="tabpanel" id="tab-studio" aria-labelledby="aba-btn-estudio">
+        <div class="cabecalho-pagina">
           <div>
-            <label for="toggle-translate-en" class="translation-title">Tradução Instantânea para Inglês (PT ➔ EN)</label>
-            <p class="translation-subtitle" id="descricao-traducao">Fale naturalmente em português e insira o texto diretamente traduzido para inglês no cursor.</p>
+            <h2>Estúdio de voz</h2>
+            <p class="descricao-pagina">Ondas brancas em tempo real, fatiamento automático de 30s (±1s) e contingência local imediata.</p>
+          </div>
+          <div class="mode-indicator" id="mode-indicator-badge">
+            Modo: <strong>Híbrido</strong>
           </div>
         </div>
-        <div class="translation-switch-wrapper">
-          <label class="blue-switch" for="toggle-translate-en">
-            <input type="checkbox" id="toggle-translate-en" name="translate_to_english" aria-describedby="descricao-traducao">
-            <span class="blue-slider" aria-hidden="true"></span>
-          </label>
-          <span class="switch-status-text" id="translate-status-text">Desativado</span>
-        </div>
-      </div>
 
-      <!-- Centro de Captura e Brilho Vermelho Difuso -->
-      <div class="recording-center">
-        <div class="mic-button-wrapper">
-          <canvas id="visualizer-canvas" class="visualizer-canvas" width="320" height="320" aria-hidden="true"></canvas>
-          <button type="button" class="mic-hero-button" id="btn-hero-mic" aria-pressed="false" aria-label="Iniciar ou parar gravação pelo navegador">
-            <span class="mic-inner-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="32" height="32">
-                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                <line x1="12" y1="19" x2="12" y2="22"/>
-              </svg>
-            </span>
-          </button>
+        <!-- Métricas compactas -->
+        <div class="metrics-strip" aria-label="Resumo operacional">
+          <div class="metric-cell">
+            <span class="metric-title">Motor ativo</span>
+            <strong class="metric-value" id="metric-provider">Groq Cloud</strong>
+            <span class="metric-sub" id="metric-provider-sub">whisper-large-v3-turbo</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-title">Tom de escrita</span>
+            <strong class="metric-value" id="metric-active-tone">Verbatim</strong>
+            <span class="metric-sub" id="metric-tone-sub">Fiel às palavras originais</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-title">Permissões macOS</span>
+            <div class="metric-tags">
+              <span class="badge" id="badge-perm-mic">Mic: ...</span>
+              <span class="badge" id="badge-perm-ax">AX: ...</span>
+              <span class="badge" id="badge-perm-input">Entrada: ...</span>
+            </div>
+            <span class="metric-sub" id="metric-front-app">App ativo: Detectando...</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-title">Sessões salvas</span>
+            <strong class="metric-value" id="metric-total-count">0</strong>
+            <span class="metric-sub" id="metric-stats-detail">0 enviados, 0 erros</span>
+          </div>
         </div>
 
-        <div class="recording-info">
-          <div class="recording-timer" id="recording-timer">00:00</div>
-          <div class="recording-state-label" id="recording-state-label">Pronto para ouvir</div>
-          <p class="recording-hint" id="recording-hint-text">Pressione <strong>⌥ Option</strong> em qualquer janela do Mac ou clique no botão acima para testar no navegador.</p>
+        <!-- Palco central de ondas brancas puras -->
+        <div class="palco-ondas">
+          <div class="mic-button-wrapper">
+            <canvas id="visualizer-canvas" class="visualizer-canvas" width="520" height="200" aria-hidden="true"></canvas>
+            <button type="button" class="mic-hero-button" id="btn-hero-mic" aria-pressed="false" aria-label="Iniciar ou parar gravação pelo navegador">
+              <span class="mic-inner-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="24" height="24">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                  <line x1="12" y1="19" x2="12" y2="22"/>
+                </svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="recording-info">
+            <div class="recording-timer" id="recording-timer">00:00</div>
+            <div class="recording-state-label" id="recording-state-label">Pronto para ouvir</div>
+            <p class="recording-hint">Pressione <kbd>⌥ Option</kbd> em qualquer app ou clique no botão acima para testar aqui.</p>
+          </div>
+
+          <!-- Resultado Ao Vivo -->
+          <div class="live-result-box" id="live-result-box" hidden>
+            <div class="live-result-header">
+              <span class="badge badge-success">Transcrição concluída</span>
+              <div class="live-result-actions">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-copy-live">Copiar texto</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-close-live" aria-label="Fechar resultado ao vivo">✕</button>
+              </div>
+            </div>
+            <div class="live-result-text" id="live-result-text"></div>
+            <div class="live-result-audio" id="live-result-audio-wrapper"></div>
+          </div>
         </div>
 
-        <!-- Resultado Ao Vivo (Teste pelo Navegador) -->
-        <div class="live-result-box" id="live-result-box" hidden>
-          <div class="live-result-header">
-            <span class="badge badge-success">Transcrição Concluída</span>
-            <div class="live-result-actions">
-              <button type="button" class="btn btn-sm btn-outline" id="btn-copy-live">Copiar Texto</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-close-live" aria-label="Fechar resultado ao vivo">✕</button>
+        <!-- Cascata resumida no estúdio -->
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Cascata anti-perda</h3>
+            <span class="secao-dica" id="resumo-fatias-label">Fatias de 30s (±1s overlap) · 3 tentativas por motor</span>
+          </div>
+          <div class="cascata-grade" id="grade-cascata-estudio">
+            <div class="motor-card" id="motor-card-groq">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 1</span>
+                <span class="badge badge-neutral" id="motor-badge-groq">Verificando</span>
+              </div>
+              <strong>Groq Cloud</strong>
+              <p id="motor-detalhe-groq">whisper-large-v3-turbo</p>
+            </div>
+            <div class="motor-card" id="motor-card-apple_speech">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 2</span>
+                <span class="badge badge-neutral" id="motor-badge-apple_speech">Verificando</span>
+              </div>
+              <strong>Apple Speech Nativo</strong>
+              <p id="motor-detalhe-apple_speech">Offline no macOS (pt-BR)</p>
+            </div>
+            <div class="motor-card" id="motor-card-whisper_local">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 3</span>
+                <span class="badge badge-neutral" id="motor-badge-whisper_local">Verificando</span>
+              </div>
+              <strong>whisper.cpp Local</strong>
+              <p id="motor-detalhe-whisper_local">small-q5_1 → base → tiny</p>
             </div>
           </div>
-          <div class="live-result-text" id="live-result-text"></div>
-          <div class="live-result-audio" id="live-result-audio-wrapper"></div>
         </div>
-      </div>
-    </section>
 
-    <!-- Abas de Trabalho: Histórico, Ajustes Completos & Documentação -->
-    <section class="workspace-tabs">
-      <div class="tabs-header" role="tablist" aria-label="Seções do painel">
-        <button type="button" class="tab-btn active" role="tab" id="aba-btn-historico" aria-selected="true" aria-controls="tab-history" data-tab="tab-history">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-          </svg>
-          <span>Histórico Interativo</span>
-          <span class="tab-counter" id="tab-history-count">0</span>
-        </button>
+        <!-- Modos de acionamento -->
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Modo de acionamento</h3>
+            <span class="secao-dica">Sincronizado com o atalho global do sistema</span>
+          </div>
+          <div class="grade-modos-acionamento" id="seletor-modo-estudio">
+            <button type="button" class="cartao-modo-acionamento ativo" data-modo="hibrido" aria-pressed="true">
+              <div class="cartao-modo-topo">
+                <span class="cartao-modo-titulo">Híbrido</span>
+                <span class="cartao-modo-selo">Padrão</span>
+              </div>
+              <p class="cartao-modo-desc">Segure para falar e solte para enviar; toque curto (&lt;0.35s) mantém ligado.</p>
+            </button>
+            <button type="button" class="cartao-modo-acionamento" data-modo="segurar" aria-pressed="false">
+              <div class="cartao-modo-topo">
+                <span class="cartao-modo-titulo">Segurar para falar</span>
+                <span class="cartao-modo-selo">Push-and-Hold</span>
+              </div>
+              <p class="cartao-modo-desc">Grava apenas enquanto a tecla estiver pressionada e envia ao soltar.</p>
+            </button>
+            <button type="button" class="cartao-modo-acionamento" data-modo="alternar" aria-pressed="false">
+              <div class="cartao-modo-topo">
+                <span class="cartao-modo-titulo">Toque para alternar</span>
+                <span class="cartao-modo-selo">Liga / Desliga</span>
+              </div>
+              <p class="cartao-modo-desc">1º toque inicia gravação contínua; 2º toque encerra e insere.</p>
+            </button>
+          </div>
+        </div>
 
-        <button type="button" class="tab-btn" role="tab" id="aba-btn-ajustes" aria-selected="false" aria-controls="tab-settings" data-tab="tab-settings" tabindex="-1">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-          <span>Ajustes &amp; Preferências</span>
-        </button>
+        <!-- Tons de voz -->
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Tom da escrita</h3>
+            <span class="secao-dica">Ajuste opcional de estilo após transcrição</span>
+          </div>
+          <div class="tones-grid" id="tones-selector-grid">
+            <button type="button" class="tone-card active" data-tone="verbatim" aria-pressed="true">
+              <div class="tone-card-top">
+                <span class="tone-title">Verbatim</span>
+                <span class="tone-check">Ativo</span>
+              </div>
+              <p class="tone-desc">Mantém palavras exatas sem filtro, apenas pontuando.</p>
+            </button>
+            <button type="button" class="tone-card" data-tone="colloquial" aria-pressed="false">
+              <div class="tone-card-top">
+                <span class="tone-title">Coloquial</span>
+                <span class="tone-check">Ativo</span>
+              </div>
+              <p class="tone-desc">Fluido e espontâneo para mensagens rápidas.</p>
+            </button>
+            <button type="button" class="tone-card" data-tone="semiformal" aria-pressed="false">
+              <div class="tone-card-top">
+                <span class="tone-title">Semiformal</span>
+                <span class="tone-check">Ativo</span>
+              </div>
+              <p class="tone-desc">Claro e objetivo para trabalho, PRs e e-mails.</p>
+            </button>
+            <button type="button" class="tone-card" data-tone="formal" aria-pressed="false">
+              <div class="tone-card-top">
+                <span class="tone-title">Formal</span>
+                <span class="tone-check">Ativo</span>
+              </div>
+              <p class="tone-desc">Registro polido para documentos e relatórios.</p>
+            </button>
+          </div>
+        </div>
 
-        <button type="button" class="tab-btn" role="tab" id="aba-btn-sobre" aria-selected="false" aria-controls="tab-about" data-tab="tab-about" tabindex="-1">
-          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-          </svg>
-          <span>Guia &amp; Permissões</span>
-        </button>
-      </div>
+        <!-- Tradução instantânea -->
+        <div class="translation-feature-bar" id="translation-feature-bar">
+          <div>
+            <label for="toggle-translate-en" class="translation-title">Tradução instantânea (PT → EN)</label>
+            <p class="translation-subtitle" id="descricao-traducao">Fale em português e insira diretamente em inglês no cursor.</p>
+          </div>
+          <div class="translation-switch-wrapper">
+            <span class="switch-status-text" id="translate-status-text">Desativado</span>
+            <label class="switch" for="toggle-translate-en">
+              <input type="checkbox" id="toggle-translate-en" name="translate_to_english" aria-describedby="descricao-traducao">
+              <span class="slider" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+      </section>
 
-      <!-- Aba 1: Histórico -->
-      <div class="tab-content active" role="tabpanel" id="tab-history" aria-labelledby="aba-btn-historico">
+      <!-- Aba 2: Histórico -->
+      <section class="tab-content" role="tabpanel" id="tab-history" aria-labelledby="aba-btn-historico" hidden>
+        <div class="cabecalho-pagina">
+          <div>
+            <h2>Histórico</h2>
+            <p class="descricao-pagina">Todas as sessões gravadas localmente com áudio preservado e motor usado em cada item.</p>
+          </div>
+        </div>
+
         <div class="history-toolbar">
           <div class="search-box">
             <label for="history-search-input" class="visualmente-oculto">Buscar transcrições no histórico</label>
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
             <input type="search" id="history-search-input" name="busca_historico" placeholder="Buscar por trecho falado ou aplicativo...">
           </div>
@@ -378,7 +297,7 @@
           <div class="filter-pills" role="group" aria-label="Filtrar histórico por status">
             <button type="button" class="filter-pill active" data-filter="all">Todos</button>
             <button type="button" class="filter-pill" data-filter="sent">Enviados</button>
-            <button type="button" class="filter-pill" data-filter="written_not_sent">Não Enviados</button>
+            <button type="button" class="filter-pill" data-filter="written_not_sent">Não enviados</button>
             <button type="button" class="filter-pill" data-filter="cancelled">Cancelados</button>
             <button type="button" class="filter-pill" data-filter="partial">Recuperados</button>
             <button type="button" class="filter-pill" data-filter="error">Erros</button>
@@ -391,242 +310,327 @@
             <p>Carregando histórico local do SQLite...</p>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Aba 2: Formulário Completo de Ajustes -->
-      <div class="tab-content" role="tabpanel" id="tab-settings" aria-labelledby="aba-btn-ajustes" hidden>
+      <!-- Aba 3: Saúde & Motores -->
+      <section class="tab-content" role="tabpanel" id="tab-health" aria-labelledby="aba-btn-saude" hidden>
+        <div class="cabecalho-pagina">
+          <div>
+            <h2>Saúde &amp; motores STT</h2>
+            <p class="descricao-pagina" id="diagnostico-meta-tempo">Bateria rigorosa de 7 testes executada a cada inicialização e após auto-reinícios.</p>
+          </div>
+          <div class="acoes-cabecalho">
+            <span class="badge badge-neutral" id="diagnostico-resumo-badge">Verificando...</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-executar-autoteste">
+              <span>Executar bateria (7 testes)</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="diagnostico-grade" id="grade-etapas-diagnostico" role="list">
+          <div class="etapa-saude-item" id="etapa-armazenamento_banco" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Armazenamento e SQLite</span></div>
+            <p class="etapa-detalhe">Aguardando leitura do banco...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-chaves_provedores" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Chaves e provedores</span></div>
+            <p class="etapa-detalhe">Verificando Groq e motores locais...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-permissoes_macos" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Permissões macOS</span></div>
+            <p class="etapa-detalhe">Microfone, AX, Entrada e Fala...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-subsistema_audio" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Subsistema de áudio</span></div>
+            <p class="etapa-detalhe">Sondando microfone físico...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-escutador_atalho" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Escutador de atalho</span></div>
+            <p class="etapa-detalhe">Validando listener global...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-gravacao_real_teste" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Gravação real (1.2s)</span></div>
+            <p class="etapa-detalhe">Testando captura PCM e OGG...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-contingencia_stt_local" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Contingência STT local</span></div>
+            <p class="etapa-detalhe">Validando Apple Speech e whisper.cpp...</p>
+          </div>
+        </div>
+
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <h3>Controle dos motores de transcrição</h3>
+            <div class="acoes-cabecalho">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-resetar-cooldown">Resetar cooldown Groq</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-testar-local">Testar motor local</button>
+            </div>
+          </div>
+          <div id="status-detalhado-motores" class="lista-motores-detalhe">
+            <p class="descricao-pagina">Aguardando leitura dos motores...</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Aba 4: Preferências -->
+      <section class="tab-content" role="tabpanel" id="tab-settings" aria-labelledby="aba-btn-ajustes" hidden>
+        <div class="cabecalho-pagina">
+          <div>
+            <h2>Preferências</h2>
+            <p class="descricao-pagina">Ajuste fatiamento, tempos dobrados, contingência local, notificações e auto-recuperação.</p>
+          </div>
+        </div>
+
         <form class="settings-form" id="form-configuracoes" action="/settings" method="POST">
-          <!-- Grupo 1: Modo de Acionamento -->
           <fieldset class="settings-section">
-            <legend class="settings-section-title">Modo de Acionamento do Atalho</legend>
-            <p class="setting-hint">Escolha como a tecla de atalho global se comporta ao ditar em qualquer janela.</p>
-
+            <legend class="settings-section-title">Acionamento do atalho</legend>
             <div class="opcoes-radio-modo">
               <label class="opcao-radio-card" for="radio-modo-hibrido">
                 <input type="radio" id="radio-modo-hibrido" name="modo_acionamento" value="hibrido" checked>
                 <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Híbrido (Segurar ou Toque Rápido)</span>
-                  <span class="opcao-radio-sub">Segurar ≥ 0.35s envia ao soltar; toque curto trava ligado até o próximo toque.</span>
+                  <span class="opcao-radio-titulo">Híbrido (segurar ou toque rápido)</span>
+                  <span class="opcao-radio-sub">Segurar ≥ 0.35s envia ao soltar; toque curto trava ligado.</span>
                 </div>
               </label>
-
               <label class="opcao-radio-card" for="radio-modo-segurar">
                 <input type="radio" id="radio-modo-segurar" name="modo_acionamento" value="segurar">
                 <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Segurar para Falar (Push-and-Hold)</span>
-                  <span class="opcao-radio-sub">Nunca trava em modo contínuo; encerra imediatamente assim que soltar a tecla.</span>
+                  <span class="opcao-radio-titulo">Segurar para falar</span>
+                  <span class="opcao-radio-sub">Encerra sempre assim que soltar a tecla.</span>
                 </div>
               </label>
-
               <label class="opcao-radio-card" for="radio-modo-alternar">
                 <input type="radio" id="radio-modo-alternar" name="modo_acionamento" value="alternar">
                 <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Toque para Alternar (Liga / Desliga)</span>
-                  <span class="opcao-radio-sub">1º toque inicia gravação contínua; 2º toque encerra e insere o texto.</span>
+                  <span class="opcao-radio-titulo">Toque para alternar</span>
+                  <span class="opcao-radio-sub">1º toque inicia; 2º toque encerra e envia.</span>
                 </div>
               </label>
             </div>
           </fieldset>
 
-          <!-- Grupo 2: Ditado, Caça de Input e Inserção -->
           <fieldset class="settings-section">
-            <legend class="settings-section-title">Ditado, Foco Inteligente &amp; Inserção</legend>
+            <legend class="settings-section-title">Fatias, sobreposição e tempos</legend>
 
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-grammar">Correção Gramatical Automática</label>
-                <p class="setting-hint" id="dica-gramatica">Corrige concordância e pontuação preservando seu estilo.</p>
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="setting-chunk-start">Início das fatias (seg)</label>
+                <input type="number" id="setting-chunk-start" name="chunk_start_seconds" class="form-input" min="5" max="300" step="5" value="30">
               </div>
-              <label class="switch" for="setting-grammar">
-                <input type="checkbox" id="setting-grammar" name="grammar_correction" aria-describedby="dica-gramatica" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
+              <div class="form-group">
+                <label for="setting-chunk-overlap">Sobreposição ± (seg)</label>
+                <input type="number" id="setting-chunk-overlap" name="chunk_overlap_seconds" class="form-input" min="0" max="5" step="0.5" value="1">
+              </div>
+              <div class="form-group">
+                <label for="setting-max-retries">Tentativas por motor</label>
+                <input type="number" id="setting-max-retries" name="provider_max_retries" class="form-input" min="1" max="5" step="1" value="3">
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="setting-silence-stop">Auto-parar silêncio (seg)</label>
+                <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input" min="10" max="1200" step="10" value="120">
+              </div>
+              <div class="form-group">
+                <label for="setting-bubble-seconds">Tempo da bolha (seg)</label>
+                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="10" max="180" step="5" value="40">
+              </div>
+              <div class="form-group">
+                <label for="setting-auto-restart">Auto-reiniciar após erros</label>
+                <input type="number" id="setting-auto-restart" name="auto_restart_error_threshold" class="form-input" min="2" max="10" step="1" value="3">
+              </div>
             </div>
 
             <div class="setting-item">
               <div class="setting-text">
-                <label class="setting-label" for="setting-append">Adicionar no Cursor (Modo Incremental)</label>
-                <p class="setting-hint" id="dica-append">Insere novos trechos ditados na posição do cursor sem sobrescrever o conteúdo anterior.</p>
-              </div>
-              <label class="switch" for="setting-append">
-                <input type="checkbox" id="setting-append" name="append_at_cursor" aria-describedby="dica-append" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-auto-hunt">Caçar Input Visível na Aba Ativa</label>
-                <p class="setting-hint" id="dica-auto-hunt">Localiza e pontua automaticamente caixas de chat/prompt dentro de abas web ou apps caso nenhum campo esteja focado.</p>
-              </div>
-              <label class="switch" for="setting-auto-hunt">
-                <input type="checkbox" id="setting-auto-hunt" name="auto_hunt_input" aria-describedby="dica-auto-hunt" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-click-focus">Permitir Clique Suave de Contingência para Focar</label>
-                <p class="setting-hint" id="dica-click-focus">Se a API de Acessibilidade não confirmar foco direto no campo encontrado, realiza clique suave restaurando a posição do mouse.</p>
-              </div>
-              <label class="switch" for="setting-click-focus">
-                <input type="checkbox" id="setting-click-focus" name="click_to_focus_input" aria-describedby="dica-click-focus" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-insertion-method">Método de Inserção de Texto</label>
-                <p class="setting-hint" id="dica-metodo-insercao">Colagem rápida preservando a área de transferência ou simulação caractere a caractere via Quartz.</p>
-              </div>
-              <select id="setting-insertion-method" name="insertion_method" class="form-select controle-compacto" aria-describedby="dica-metodo-insercao">
-                <option value="clipboard_paste">Colagem Rápida (Preserva Clipboard)</option>
-                <option value="keystroke">Digitação Unicode (Tecla a Tecla)</option>
-              </select>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-autostart">Iniciar Automaticamente no Login (LaunchAgent)</label>
-                <p class="setting-hint" id="dica-autostart">Mantém o serviço pronto na barra de menus assim que você entra no macOS.</p>
-              </div>
-              <label class="switch" for="setting-autostart">
-                <input type="checkbox" id="setting-autostart" name="auto_start_login" aria-describedby="dica-autostart" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-          </fieldset>
-
-          <!-- Grupo 3: Proteção Anti-Perda & Silêncio -->
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Proteção Anti-Perda &amp; Parada Inteligente</legend>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-chunk-backup">Backup Contínuo por Fatias (OGG Vorbis)</label>
-                <p class="setting-hint" id="dica-chunk-backup">Salva fatias preventivas em disco durante falas longas e recupera automaticamente sessões órfãs no boot.</p>
+                <label class="setting-label" for="setting-chunk-backup">Backup contínuo em fatias de 30s (OGG)</label>
+                <p class="setting-hint">Grava cada bloco em disco enquanto você fala para zero perda.</p>
               </div>
               <label class="switch" for="setting-chunk-backup">
-                <input type="checkbox" id="setting-chunk-backup" name="chunk_backup_enabled" aria-describedby="dica-chunk-backup" checked>
+                <input type="checkbox" id="setting-chunk-backup" name="chunk_backup_enabled" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-section-title">Foco, notificações e sistema</legend>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-native-toasts">Toasts nativos no canto superior direito</label>
+                <p class="setting-hint">Exibe "Gravando áudio" ao iniciar e "Transcrevendo áudio..." ao soltar.</p>
+              </div>
+              <label class="switch" for="setting-native-toasts">
+                <input type="checkbox" id="setting-native-toasts" name="native_toasts_enabled" checked>
                 <span class="slider" aria-hidden="true"></span>
               </label>
             </div>
 
             <div class="setting-item">
               <div class="setting-text">
-                <label class="setting-label" for="setting-chunk-start">Iniciar Fatiamento Preventivo Após (Segundos)</label>
-                <p class="setting-hint" id="dica-chunk-start">Tempo contínuo de gravação antes de iniciar fatias de 30s (Padrão: 40s).</p>
+                <label class="setting-label" for="setting-grammar">Correção gramatical automática</label>
+                <p class="setting-hint">Aplica pontuação e concordância preservando seu estilo.</p>
               </div>
-              <div class="campo-numerico-sufixo">
-                <input type="number" id="setting-chunk-start" name="chunk_start_seconds" class="form-input input-curto" min="5" max="600" step="5" value="40" inputmode="numeric" aria-describedby="dica-chunk-start">
-                <span class="sufixo-unidade">seg</span>
-              </div>
+              <label class="switch" for="setting-grammar">
+                <input type="checkbox" id="setting-grammar" name="grammar_correction" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
             </div>
 
             <div class="setting-item">
               <div class="setting-text">
-                <label class="setting-label" for="setting-silence-stop">Auto-Parar Após Silêncio Contínuo (Segundos)</label>
-                <p class="setting-hint" id="dica-silence-stop">Encerra e transcreve automaticamente caso nenhum som de voz seja detectado neste período (Padrão: 60s).</p>
+                <label class="setting-label" for="setting-append">Adicionar no cursor (append)</label>
+                <p class="setting-hint">Insere novos ditados logo após o trecho anterior sem apagar.</p>
               </div>
-              <div class="campo-numerico-sufixo">
-                <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input input-curto" min="5" max="1200" step="5" value="60" inputmode="numeric" aria-describedby="dica-silence-stop">
-                <span class="sufixo-unidade">seg</span>
-              </div>
+              <label class="switch" for="setting-append">
+                <input type="checkbox" id="setting-append" name="append_at_cursor" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
             </div>
-          </fieldset>
 
-          <!-- Grupo 4: Teclado, Idioma e Modelos -->
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Atalho Global, Idioma &amp; Modelos IA</legend>
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-auto-hunt">Caçar campo editável na aba ativa</label>
+                <p class="setting-hint">Procura compositores de chat e contenteditable mesmo em SPAs profundas.</p>
+              </div>
+              <label class="switch" for="setting-auto-hunt">
+                <input type="checkbox" id="setting-auto-hunt" name="auto_hunt_input" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-click-focus">Clique suave de contingência para focar</label>
+                <p class="setting-hint">Clica na área segura do compositor e restaura o ponteiro do mouse.</p>
+              </div>
+              <label class="switch" for="setting-click-focus">
+                <input type="checkbox" id="setting-click-focus" name="click_to_focus_input" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-no-focus-modal">Exibir modal bloqueante se não houver foco</label>
+                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e destaca a bolha de 40s.</p>
+              </div>
+              <label class="switch" for="setting-no-focus-modal">
+                <input type="checkbox" id="setting-no-focus-modal" name="no_focus_modal_alert">
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-autostart">Iniciar no login (LaunchAgent)</label>
+                <p class="setting-hint">Roda a bateria de 7 testes sempre que o MacBook liga.</p>
+              </div>
+              <label class="switch" for="setting-autostart">
+                <input type="checkbox" id="setting-autostart" name="auto_start_login" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
 
             <div class="form-row">
               <div class="form-group">
-                <label for="setting-hotkey">Tecla de Atalho Global</label>
+                <label for="setting-insertion-method">Método de inserção</label>
+                <select id="setting-insertion-method" name="insertion_method" class="form-select">
+                  <option value="clipboard_paste">Colagem rápida (preserva clipboard)</option>
+                  <option value="keystroke">Digitação Unicode (tecla a tecla)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setting-local-whisper">Modelo whisper.cpp local</label>
+                <select id="setting-local-whisper" name="local_whisper_model" class="form-select">
+                  <option value="auto">Automático (small-q5_1 → base → tiny)</option>
+                  <option value="small-q5_1">small-q5_1 (equilibrado, 181 MB)</option>
+                  <option value="base">base (rápido, 141 MB)</option>
+                  <option value="tiny">tiny (ultra leve, 74 MB)</option>
+                  <option value="small">small (maior precisão, 465 MB)</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-section-title">Atalho, idioma e modelos na nuvem</legend>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="setting-hotkey">Tecla de atalho global</label>
                 <select id="setting-hotkey" name="hotkey" class="form-select">
-                  <option value="Alt">⌥ Option / Alt (Recomendado)</option>
+                  <option value="Alt">⌥ Option / Alt</option>
                   <option value="Control">⌃ Control</option>
                   <option value="Command">⌘ Command</option>
                   <option value="Shift">⇧ Shift</option>
                 </select>
               </div>
-
               <div class="form-group">
-                <label for="setting-language">Idioma Base da Fala</label>
+                <label for="setting-language">Idioma base da fala</label>
                 <select id="setting-language" name="language" class="form-select">
-                  <option value="pt">Português Brasileiro (pt-BR)</option>
+                  <option value="pt">Português (pt-BR)</option>
                   <option value="en">Inglês (en-US)</option>
                   <option value="es">Espanhol (es)</option>
                   <option value="fr">Francês (fr)</option>
                 </select>
               </div>
             </div>
-
             <div class="form-row">
               <div class="form-group">
                 <label for="setting-stt-model">Modelo Whisper STT (Groq)</label>
                 <input type="text" id="setting-stt-model" name="groq_stt_model" class="form-input" value="whisper-large-v3-turbo" autocomplete="off">
               </div>
-
               <div class="form-group">
-                <label for="setting-llm-model">Modelo LLM de Reescrita e Tom (Groq)</label>
+                <label for="setting-llm-model">Modelo LLM de tom (Groq)</label>
                 <input type="text" id="setting-llm-model" name="groq_llm_model" class="form-input" value="qwen/qwen3.8-27b" autocomplete="off">
               </div>
             </div>
 
             <div class="settings-footer">
-              <button type="submit" class="btn btn-primary" id="btn-save-settings">Salvar Preferências</button>
-              <button type="button" class="btn btn-outline" id="btn-reset-settings">Restaurar Padrões</button>
+              <button type="submit" class="btn btn-primary" id="btn-save-settings">Salvar preferências</button>
+              <button type="button" class="btn btn-outline" id="btn-reset-settings">Restaurar padrões</button>
             </div>
           </fieldset>
         </form>
-      </div>
+      </section>
 
-      <!-- Aba 3: Guia & Permissões -->
-      <div class="tab-content" role="tabpanel" id="tab-about" aria-labelledby="aba-btn-sobre" hidden>
-        <div class="about-container">
-          <div class="about-card">
-            <h3>Fluxo de Ditado Universal no macOS</h3>
-            <p>O <strong>Voice Transcription</strong> opera de forma autônoma na barra de menus com um indicador flutuante em <strong>brilho vermelho difuso CoreGraphics</strong> na base da tela:</p>
+      <!-- Aba 5: Guia -->
+      <section class="tab-content" role="tabpanel" id="tab-about" aria-labelledby="aba-btn-sobre" hidden>
+        <div class="cabecalho-pagina">
+          <div>
+            <h2>Guia &amp; permissões</h2>
+            <p class="descricao-pagina">Como a blindagem anti-perda e as permissões do macOS funcionam juntas.</p>
+          </div>
+        </div>
+
+        <div class="about-grid">
+          <div class="painel-secao">
+            <h3>Como nunca perder uma fala</h3>
             <ol class="guide-steps">
-              <li><strong>Em qualquer janela ou navegador:</strong> aponte para o aplicativo desejado. Se o cursor ainda não estiver no campo de chat/prompt da aba, o <em>Caçador Inteligente de Input</em> localiza e foca o compositor principal (ignorando barras de endereço/URL).</li>
-              <li><strong>Acione o atalho <kbd>⌥ Option</kbd>:</strong> use no modo <strong>Híbrido</strong> (segurar fala e soltar envia, ou toque rápido trava ligado), <strong>Segurar para Falar</strong> ou <strong>Toque para Alternar</strong>.</li>
-              <li><strong>Acompanhe o brilho vermelho difuso:</strong> o halo orgânico pulsa conforme a intensidade da sua voz sem bloquear cliques nem roubar o foco da janela ativa.</li>
-              <li><strong>Cancelamento instantâneo:</strong> pressione <kbd>Esc</kbd> durante qualquer gravação para interromper sem digitar nada (o áudio continua salvo para eventual recuperação).</li>
+              <li><strong>Gravação em fatias de 30s (±1s):</strong> cada bloco é salvo em disco continuamente com 1 segundo de sobreposição nas bordas. Ao final, a mesclagem automática remove palavras repetidas.</li>
+              <li><strong>Cascata automática (3 tentativas por nível):</strong> Groq Cloud → Apple Speech Nativo offline → <code>whisper.cpp</code> local (descendo de <code>small-q5_1</code> para <code>base</code> e <code>tiny</code>).</li>
+              <li><strong>Ondas brancas + toasts:</strong> ao apertar <kbd>⌥ Option</kbd>, aparecem as ondas brancas altas sem fundo e um toast discreto no canto superior direito.</li>
+              <li><strong>Bolha de 40s:</strong> após cada transcrição, a bolha permanece no canto direito por 40s para cópia imediata com um clique.</li>
             </ol>
           </div>
 
-          <div class="about-card">
-            <h3>As 3 Permissões do macOS (Privacidade e Segurança)</h3>
-            <p>Conceda acesso ao <strong>VoiceTranscription.app</strong> (ou ao terminal utilizado em desenvolvimento) em <strong>Ajustes do Sistema &gt; Privacidade e Segurança</strong>:</p>
-            <div class="permissions-list">
-              <div class="permission-item">
-                <span class="p-badge">1</span>
-                <div>
-                  <strong>Microfone:</strong> captura de voz pelo dispositivo físico real (ignorando automaticamente drivers virtuais como BlackHole/Voicemod).
-                </div>
-              </div>
-              <div class="permission-item">
-                <span class="p-badge">2</span>
-                <div>
-                  <strong>Acessibilidade:</strong> leitura da árvore <code>AXUIElement</code> / <code>AXWebArea</code> para caçar o campo editável correto e colar no cursor preservando seu clipboard.
-                </div>
-              </div>
-              <div class="permission-item">
-                <span class="p-badge">3</span>
-                <div>
-                  <strong>Monitoramento de Entrada:</strong> escuta global e idempotente da tecla de atalho mesmo com outros aplicativos em primeiro plano.
-                </div>
-              </div>
-            </div>
+          <div class="painel-secao">
+            <h3>Permissões do macOS</h3>
+            <p class="descricao-pagina">Em <strong>Ajustes do Sistema &gt; Privacidade e Segurança</strong>, conceda acesso ao <strong>VoiceTranscription.app</strong>:</p>
+            <ol class="guide-steps">
+              <li><strong>Microfone:</strong> captura física real (ignora drivers virtuais).</li>
+              <li><strong>Acessibilidade:</strong> caça campos editáveis em abas web e cola preservando seu clipboard.</li>
+              <li><strong>Monitoramento de Entrada:</strong> escuta global da tecla <kbd>⌥ Option</kbd>.</li>
+              <li><strong>Reconhecimento de Fala (opcional):</strong> ativa o nível 2 offline nativo da Apple; se pendente, o <code>whisper.cpp</code> local cobre normalmente.</li>
+            </ol>
           </div>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
+    </main>
+  </div>
 
-  <!-- Região Viva Única para Notificações -->
   <div class="toast-container" id="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="js/app.js"></script>

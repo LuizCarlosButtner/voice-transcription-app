@@ -11,8 +11,10 @@ from config import obter_chave_groq, obter_configuracoes
 from providers.base import ProvedorBaseSTT
 
 URL_TRANSCRICAO_GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
-TEMPO_LIMITE_GROQ_STT_SEGUNDOS = 120.0
-ESPERAS_RETENTATIVA_STT = (1.5, 3.0)
+TEMPO_LIMITE_GROQ_STT_SEGUNDOS = 60.0
+ESPERAS_RETENTATIVA_STT = (0.8, 1.5)
+MODELO_CONTINGENCIA_GROQ_STT = "whisper-large-v3"
+COOLDOWN_PADRAO_COTA_SEGUNDOS = 180.0
 
 MAPA_MIME_POR_EXTENSAO: dict[str, str] = {
     ".ogg": "audio/ogg",
@@ -49,8 +51,9 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
         caminho_audio: Path,
         idioma: str = "pt",
         contexto_anterior: Optional[str] = None,
+        max_tentativas: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Envia o áudio para a API Groq com timeout estendido e retentativas automáticas."""
+        """Envia o áudio para a API Groq com retentativas e detecção rápida de cota esgotada."""
         inicio = time.time()
         caminho = Path(caminho_audio)
         chave_api = self._obter_chave()
@@ -61,6 +64,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                 "text": "",
                 "provider": self.nome,
                 "took_ms": 0,
+                "indisponivel": True,
                 "error": "GROQ_API_KEY não encontrada no ambiente (~/.zshenv, ~/.dsh/.env ou variáveis de ambiente)",
             }
 
@@ -74,11 +78,25 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
             }
 
         configuracoes = obter_configuracoes()
-        modelo = configuracoes.modelo_stt_groq or "whisper-large-v3-turbo"
+        modelo_primario = configuracoes.modelo_stt_groq or "whisper-large-v3-turbo"
+        modelos_candidatos = [modelo_primario]
+        if MODELO_CONTINGENCIA_GROQ_STT not in modelos_candidatos:
+            modelos_candidatos.append(MODELO_CONTINGENCIA_GROQ_STT)
+
+        limite_tentativas = max(
+            1,
+            int(
+                max_tentativas
+                if max_tentativas is not None
+                else getattr(configuracoes, "tentativas_por_provedor", 3) or 3
+            ),
+        )
         tipo_mime = detectar_tipo_mime_audio(caminho)
         ultimo_erro = "Falha desconhecida ao consultar Groq STT"
+        indice_modelo = 0
 
-        for tentativa in range(len(ESPERAS_RETENTATIVA_STT) + 1):
+        for tentativa in range(limite_tentativas):
+            modelo_atual = modelos_candidatos[min(indice_modelo, len(modelos_candidatos) - 1)]
             try:
                 async with httpx.AsyncClient(timeout=TEMPO_LIMITE_GROQ_STT_SEGUNDOS) as cliente:
                     with open(caminho, "rb") as arquivo_binario:
@@ -86,7 +104,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                             "file": (caminho.name, arquivo_binario, tipo_mime),
                         }
                         dados_formulario = {
-                            "model": modelo,
+                            "model": modelo_atual,
                             "language": idioma,
                             "response_format": "json",
                         }
@@ -120,16 +138,39 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                         "text": "",
                         "provider": self.nome,
                         "took_ms": tempo_ms,
+                        "indisponivel": True,
                         "error": "Chave GROQ_API_KEY inválida ou expirada (HTTP 401)",
                     }
-                if resposta.status_code == 429 or resposta.status_code >= 500:
-                    ultimo_erro = (
-                        "Limite de requisições atingido na API Groq (HTTP 429)"
-                        if resposta.status_code == 429
-                        else f"Erro temporário na API Groq HTTP {resposta.status_code}: {resposta.text[:200]}"
-                    )
-                    if tentativa < len(ESPERAS_RETENTATIVA_STT):
-                        await asyncio.sleep(ESPERAS_RETENTATIVA_STT[tentativa])
+                if resposta.status_code in (400, 404) and indice_modelo + 1 < len(modelos_candidatos):
+                    indice_modelo += 1
+                    continue
+                if resposta.status_code == 429:
+                    ultimo_erro = "Limite de requisições/cota atingido na API Groq (HTTP 429)"
+                    retry_after_bruto = resposta.headers.get("retry-after", "") if hasattr(resposta, "headers") else ""
+                    try:
+                        retry_after = float(retry_after_bruto) if retry_after_bruto else 0.0
+                    except ValueError:
+                        retry_after = 0.0
+
+                    if retry_after > 0.0 and retry_after <= 3.0 and tentativa + 1 < limite_tentativas:
+                        await asyncio.sleep(retry_after)
+                        continue
+
+                    cooldown = max(COOLDOWN_PADRAO_COTA_SEGUNDOS, retry_after if retry_after > 0 else 0.0)
+                    return {
+                        "ok": False,
+                        "text": "",
+                        "provider": self.nome,
+                        "took_ms": tempo_ms,
+                        "cota_esgotada": True,
+                        "cooldown_segundos": min(cooldown, 600.0),
+                        "error": ultimo_erro,
+                    }
+                if resposta.status_code >= 500:
+                    ultimo_erro = f"Erro temporário na API Groq HTTP {resposta.status_code}: {resposta.text[:200]}"
+                    if tentativa + 1 < limite_tentativas:
+                        espera = ESPERAS_RETENTATIVA_STT[min(tentativa, len(ESPERAS_RETENTATIVA_STT) - 1)]
+                        await asyncio.sleep(espera)
                         continue
                     return {
                         "ok": False,
@@ -154,8 +195,9 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                     if isinstance(erro_rede, httpx.TimeoutException)
                     else f"Erro de conexão ao consultar Groq STT: {erro_rede}"
                 )
-                if tentativa < len(ESPERAS_RETENTATIVA_STT):
-                    await asyncio.sleep(ESPERAS_RETENTATIVA_STT[tentativa])
+                if tentativa + 1 < limite_tentativas:
+                    espera = ESPERAS_RETENTATIVA_STT[min(tentativa, len(ESPERAS_RETENTATIVA_STT) - 1)]
+                    await asyncio.sleep(espera)
                     continue
                 tempo_ms = int((time.time() - inicio) * 1000)
                 return {

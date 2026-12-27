@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # Diretórios e arquivos base de armazenamento local
 DIRETORIO_BASE_APP = Path.home() / ".voice-transcription"
 DIRETORIO_AUDIOS = DIRETORIO_BASE_APP / "audio"
+DIRETORIO_MODELOS = DIRETORIO_BASE_APP / "models"
 ARQUIVO_CONFIGURACOES = DIRETORIO_BASE_APP / "settings.json"
 ARQUIVO_BANCO_HISTORICO = DIRETORIO_BASE_APP / "history.db"
 
@@ -72,7 +73,13 @@ class Configuracoes(BaseModel):
     # Transcrição e idioma
     idioma: str = Field(default="pt", alias="language")
     provedor: str = Field(default="groq", alias="provider")
-    provedor_contingencia: str = Field(default="sensevoice", alias="fallback_provider")
+    provedor_contingencia: str = Field(default="apple_speech", alias="fallback_provider")
+    cadeia_provedores_contingencia: list[str] = Field(
+        default=["apple_speech", "whisper_local", "sensevoice"],
+        alias="fallback_chain",
+    )
+    tentativas_por_provedor: int = Field(default=3, alias="provider_max_retries")
+    modelo_whisper_local: str = Field(default="auto", alias="local_whisper_model")
     modelo_stt_groq: str = Field(default="whisper-large-v3-turbo", alias="groq_stt_model")
     modelo_llm_groq: str = Field(default="qwen/qwen3.8-27b", alias="groq_llm_model")
 
@@ -93,19 +100,25 @@ class Configuracoes(BaseModel):
     metodo_insercao: str = Field(default="clipboard_paste", alias="insertion_method")
     cacar_input_automatico: bool = Field(default=True, alias="auto_hunt_input")
     clicar_para_focar_input: bool = Field(default=True, alias="click_to_focus_input")
-    profundidade_busca_ax: int = Field(default=18, alias="ax_search_depth")
+    profundidade_busca_ax: int = Field(default=28, alias="ax_search_depth")
+    alerta_modal_sem_foco: bool = Field(default=False, alias="no_focus_modal_alert")
 
     # Backup em fatias contínuas e proteção anti-perda
     backup_fatias_ativo: bool = Field(default=True, alias="chunk_backup_enabled")
     inicio_fatias_segundos: int = Field(default=30, alias="chunk_start_seconds")
     duracao_fatia_segundos: int = Field(default=30, alias="chunk_seconds")
-    parada_silencio_segundos: int = Field(default=60, alias="silence_auto_stop_seconds")
+    sobreposicao_fatia_segundos: float = Field(default=1.0, alias="chunk_overlap_seconds")
+    parada_silencio_segundos: int = Field(default=120, alias="silence_auto_stop_seconds")
 
-    # Bolha circular pós-fala (recuperação rápida de 20s)
+    # Bolha circular pós-fala (recuperação rápida de 40s) e notificações nativas
     modo_bolha_recuperacao: str = Field(default="sempre", alias="recovery_bubble_mode")
     acao_clique_bolha: str = Field(default="copiar", alias="recovery_bubble_click_action")
     duracao_bolha_recuperacao_segundos: int = Field(
-        default=20, alias="recovery_bubble_seconds"
+        default=40, alias="recovery_bubble_seconds"
+    )
+    exibir_toasts_nativos: bool = Field(default=True, alias="native_toasts_enabled")
+    auto_reiniciar_apos_erros: int = Field(
+        default=3, alias="auto_restart_error_threshold"
     )
 
     # Sistema e rede
@@ -190,6 +203,9 @@ class Configuracoes(BaseModel):
             "provider": self.provedor,
             "active_provider": self.provedor,
             "fallback_provider": self.provedor_contingencia,
+            "fallback_chain": list(self.cadeia_provedores_contingencia),
+            "provider_max_retries": self.tentativas_por_provedor,
+            "local_whisper_model": self.modelo_whisper_local,
             "groq_stt_model": self.modelo_stt_groq,
             "groq_llm_model": self.modelo_llm_groq,
             "tone": self.tom,
@@ -202,13 +218,17 @@ class Configuracoes(BaseModel):
             "auto_hunt_input": self.cacar_input_automatico,
             "click_to_focus_input": self.clicar_para_focar_input,
             "ax_search_depth": self.profundidade_busca_ax,
+            "no_focus_modal_alert": self.alerta_modal_sem_foco,
             "chunk_backup_enabled": self.backup_fatias_ativo,
             "chunk_start_seconds": self.inicio_fatias_segundos,
             "chunk_seconds": self.duracao_fatia_segundos,
+            "chunk_overlap_seconds": self.sobreposicao_fatia_segundos,
             "silence_auto_stop_seconds": self.parada_silencio_segundos,
             "recovery_bubble_mode": self.modo_bolha_recuperacao,
             "recovery_bubble_click_action": self.acao_clique_bolha,
             "recovery_bubble_seconds": self.duracao_bolha_recuperacao_segundos,
+            "native_toasts_enabled": self.exibir_toasts_nativos,
+            "auto_restart_error_threshold": self.auto_reiniciar_apos_erros,
             "host": self.endereco_host,
             "port": self.porta,
             "auto_start_login": self.iniciar_no_login,

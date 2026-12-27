@@ -297,12 +297,16 @@ def test_configuracoes_e_daemon_bolha_recuperacao(
     padrao = config.obter_configuracoes()
     assert padrao.modo_bolha_recuperacao == "sempre"
     assert padrao.acao_clique_bolha == "copiar"
-    assert padrao.duracao_bolha_recuperacao_segundos == 20
+    assert padrao.duracao_bolha_recuperacao_segundos == 40
+    assert padrao.parada_silencio_segundos == 120
+    assert padrao.sobreposicao_fatia_segundos == 1.0
+    assert padrao.tentativas_por_provedor == 3
 
     dicionario = padrao.para_dicionario_api()
     assert dicionario["recovery_bubble_mode"] == "sempre"
     assert dicionario["recovery_bubble_click_action"] == "copiar"
-    assert dicionario["recovery_bubble_seconds"] == 20
+    assert dicionario["recovery_bubble_seconds"] == 40
+    assert dicionario["silence_auto_stop_seconds"] == 120
 
     atualizado = config.atualizar_configuracoes(
         {

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import time
 import uuid
@@ -19,11 +20,33 @@ from history import gerenciador_historico
 from input_hunter import cacar_input_visivel, focar_elemento
 from inserter import inseridor
 from prompt_modal import exibir_alerta_selecao_campo
+from protocolo_inicializacao import protocolo_inicializacao
 from recorder import gravador
 from rewriter import reescritor
 from transcriber import transcritor
 
 _DIRETORIO_AUDIOS_INICIAL = DIRETORIO_AUDIOS
+_MAX_AUTO_REINICIOS_JANELA = 3
+_JANELA_AUTO_REINICIO_SEGUNDOS = 300.0
+_LIMITE_TECLA_PRESA_SEGUNDOS = 10.0
+
+_ROTULOS_PROVEDORES_CURTOS = {
+    "groq": "Groq",
+    "apple_speech": "Apple Nativo",
+    "whisper_local": "Whisper Local",
+    "sensevoice": "SenseVoice",
+}
+
+
+def _rotular_provedor(nome_provedor: str) -> str:
+    """Converte identificador técnico do provedor em rótulo amigável em PT-BR."""
+    if not nome_provedor:
+        return "Local"
+    base = nome_provedor.split(":", 1)[0]
+    rotulo = _ROTULOS_PROVEDORES_CURTOS.get(base, base)
+    if ":" in nome_provedor:
+        return f"{rotulo} ({nome_provedor.split(':', 1)[1]})"
+    return rotulo
 
 
 def _obter_diretorio_audios() -> Path:
@@ -45,8 +68,13 @@ class ServicoVoz:
     ) -> None:
         self.ao_mudar_status = ao_mudar_status
         self.ao_concluir_transcricao: Optional[Callable[[str, bool], None]] = None
+        self.ao_exibir_toast: Optional[Callable[[str, str, str, float, bool], None]] = None
+        self.ao_solicitar_reinicio: Optional[Callable[[str], None]] = None
         self._observadores_status: list[Callable[[str, Optional[str]], None]] = []
         self._ultimo_texto_transcrito: str = ""
+        self._erros_consecutivos: int = 0
+        self._instante_tecla_pressionada: float = 0.0
+        self._reparo_em_andamento: bool = False
 
         self._id_registro_atual: Optional[str] = None
         self._caminho_audio_atual: Optional[Path] = None
@@ -153,6 +181,129 @@ class ServicoVoz:
         except Exception:
             pass
 
+    def _emitir_toast(
+        self,
+        titulo: str,
+        subtitulo: str = "",
+        tipo: str = "info",
+        duracao_segundos: float = 2.8,
+        persistente: bool = False,
+    ) -> None:
+        """Dispara notificação toast nativa caso habilitada nas configurações."""
+        if not bool(getattr(obter_configuracoes(), "exibir_toasts_nativos", True)):
+            return
+        if self.ao_exibir_toast is None:
+            return
+        try:
+            self.ao_exibir_toast(titulo, subtitulo, tipo, duracao_segundos, persistente)
+        except Exception:
+            pass
+
+    def _arquivo_estado_reinicio(self) -> Path:
+        return modulo_config.DIRETORIO_BASE_APP / ".estado_reinicio.json"
+
+    def _pode_auto_reiniciar(self) -> bool:
+        """Respeita o teto anti-loop de no máximo 3 auto-reinícios em 5 minutos."""
+        agora = time.time()
+        arquivo = self._arquivo_estado_reinicio()
+        instantes: list[float] = []
+        try:
+            if arquivo.exists():
+                dados = json.loads(arquivo.read_text(encoding="utf-8"))
+                instantes = [
+                    float(t)
+                    for t in (dados.get("instantes") or [])
+                    if agora - float(t) < _JANELA_AUTO_REINICIO_SEGUNDOS
+                ]
+        except Exception:
+            instantes = []
+        if len(instantes) >= _MAX_AUTO_REINICIOS_JANELA:
+            return False
+        instantes.append(agora)
+        try:
+            arquivo.parent.mkdir(parents=True, exist_ok=True)
+            arquivo.write_text(json.dumps({"instantes": instantes}), encoding="utf-8")
+        except Exception:
+            pass
+        return True
+
+    def _registrar_falha_operacional(self, motivo: str) -> None:
+        """
+        Contabiliza falhas consecutivas; ao atingir o limiar configurado, executa
+        auto-reparo em quente + nova bateria de testes e, persistindo erro, solicita auto-reinício.
+        """
+        self._erros_consecutivos += 1
+        limiar = max(2, int(getattr(obter_configuracoes(), "auto_reiniciar_apos_erros", 3) or 3))
+        if self._erros_consecutivos < limiar or self._reparo_em_andamento:
+            return
+
+        self._reparo_em_andamento = True
+        self._erros_consecutivos = 0
+
+        def _rotina_auto_recuperacao() -> None:
+            try:
+                self._emitir_toast(
+                    "Auto-recuperação em andamento",
+                    "Executando bateria de testes novamente...",
+                    tipo="aviso",
+                    duracao_segundos=4.0,
+                )
+                relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+                    servico_voz_ref=self,
+                    recarregar_audio=True,
+                    executar_teste_gravacao=not self._esta_gravando,
+                )
+                if relatorio.get("ok"):
+                    self._emitir_toast(
+                        "Serviço recuperado",
+                        "Bateria de 7 testes concluída com sucesso",
+                        tipo="sucesso",
+                        duracao_segundos=3.0,
+                    )
+                    return
+
+                if self.ao_solicitar_reinicio is not None and self._pode_auto_reiniciar():
+                    self._emitir_toast(
+                        "Reiniciando serviço",
+                        f"Motivo: {motivo[:60]}",
+                        tipo="aviso",
+                        duracao_segundos=3.5,
+                    )
+                    self.ao_solicitar_reinicio(motivo)
+            except Exception as erro:
+                print(f"[DAEMON] Aviso na rotina de auto-recuperação: {erro}")
+            finally:
+                self._reparo_em_andamento = False
+
+        threading.Thread(
+            target=_rotina_auto_recuperacao,
+            name="AutoRecuperacaoServicoThread",
+            daemon=True,
+        ).start()
+
+    def tratar_despertar_sistema(self) -> None:
+        """Recarrega PortAudio e recria o CGEventTap do atalho quando o MacBook acorda do repouso."""
+        def _recuperar_pos_wake() -> None:
+            try:
+                self._tecla_atalho_pressionada = False
+                self._ignorar_proxima_soltura = False
+                if not self._esta_gravando:
+                    gravador.recarregar_dispositivos()
+                self.forcar_recriacao_escutador()
+                protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+                    servico_voz_ref=self,
+                    recarregar_audio=False,
+                    executar_teste_gravacao=not self._esta_gravando,
+                )
+            except Exception as erro:
+                print(f"[DAEMON] Aviso ao recuperar após despertar do macOS: {erro}")
+
+        threading.Thread(
+            target=_recuperar_pos_wake,
+            name="RecuperacaoWakeMacThread",
+            daemon=True,
+        ).start()
+
     def _definir_status(self, status: str, detalhe: Optional[str] = None) -> None:
         """Notifica todos os observadores e o callback principal sobre mudança de status."""
         self._estado_atual = status
@@ -245,11 +396,16 @@ class ServicoVoz:
             return
 
         with self._trava:
-            # Ignora eventos repetidos do sistema operacional enquanto a tecla permanece segurada
+            # Destrava automaticamente caso o evento de soltura tenha se perdido no macOS
             if self._tecla_atalho_pressionada:
-                return
+                tempo_presa = time.monotonic() - self._instante_tecla_pressionada
+                if not self._esta_gravando and tempo_presa > _LIMITE_TECLA_PRESA_SEGUNDOS:
+                    self._tecla_atalho_pressionada = False
+                else:
+                    return
 
             self._tecla_atalho_pressionada = True
+            self._instante_tecla_pressionada = time.monotonic()
 
             if self._esta_processando:
                 return
@@ -407,10 +563,18 @@ class ServicoVoz:
             self._modo_atual = "ocioso"
             gerenciador_historico.marcar_erro(id_registro, 0, mensagem)
             self._definir_status("error", mensagem)
+            self._emitir_toast("Erro ao iniciar gravação", mensagem[:70], tipo="erro", duracao_segundos=4.0)
+            self._registrar_falha_operacional(mensagem)
             return
 
         nome_app_destino = self._info_app_ativo.get("name") or "aplicativo ativo"
         self._definir_status("listening", f"Gravando para {nome_app_destino}...")
+        self._emitir_toast(
+            "Gravando áudio",
+            f"Destino: {nome_app_destino}",
+            tipo="gravando",
+            duracao_segundos=2.8,
+        )
 
     def _executar_parada(self) -> None:
         self._esta_gravando = False
@@ -427,6 +591,12 @@ class ServicoVoz:
 
         self._esta_processando = True
         self._definir_status("processing", "Transcrevendo...")
+        self._emitir_toast(
+            "Transcrevendo áudio...",
+            "Processando fala gravada",
+            tipo="transcrevendo",
+            persistente=True,
+        )
 
         info_gravacao = gravador.parar(caminho_destino=caminho_audio, limpar_fatias=False)
         duracao_ms = int(info_gravacao.get("duration_ms", 0) or 0)
@@ -485,26 +655,80 @@ class ServicoVoz:
     ) -> None:
         configuracoes = obter_configuracoes()
         lista_fatias = [str(f) for f in (arquivos_fatias or []) if f]
+        def _ao_progredir_transcricao(parte: int, total: int, provedor_nome: str) -> None:
+            rotulo = _rotular_provedor(provedor_nome) if provedor_nome != "iniciando" else ""
+            if total > 1:
+                subtitulo = f"Parte {parte}/{total}" + (f" · {rotulo}" if rotulo else "")
+            else:
+                subtitulo = f"Motor: {rotulo}" if rotulo else "Processando áudio..."
+            self._emitir_toast(
+                "Transcrevendo áudio...",
+                subtitulo,
+                tipo="transcrevendo",
+                persistente=True,
+            )
+
         try:
             fatias_validas = [
                 Path(f) for f in lista_fatias if Path(f).exists() and Path(f).stat().st_size > 0
             ]
-            if fatias_validas and (
-                not caminho_audio.exists()
-                or caminho_audio.stat().st_size == 0
-                or duracao_ms > 110000
-            ):
-                resultado_stt = await transcritor.transcrever_fatias(
-                    fatias_validas, idioma=configuracoes.idioma
-                )
+            if fatias_validas:
+                try:
+                    resultado_stt = await transcritor.transcrever_fatias(
+                        fatias_validas,
+                        idioma=configuracoes.idioma,
+                        ao_progredir=_ao_progredir_transcricao,
+                    )
+                except TypeError:
+                    resultado_stt = await transcritor.transcrever_fatias(
+                        fatias_validas,
+                        idioma=configuracoes.idioma,
+                    )
             else:
-                resultado_stt = await transcritor.transcrever(
-                    caminho_audio, idioma=configuracoes.idioma
-                )
+                try:
+                    resultado_stt = await transcritor.transcrever(
+                        caminho_audio,
+                        idioma=configuracoes.idioma,
+                        ao_progredir=_ao_progredir_transcricao,
+                    )
+                except TypeError:
+                    resultado_stt = await transcritor.transcrever(
+                        caminho_audio,
+                        idioma=configuracoes.idioma,
+                    )
             if not resultado_stt.get("ok") or not resultado_stt.get("text"):
                 mensagem_erro = (
                     resultado_stt.get("error") or "Transcrição não retornou texto"
                 )
+                texto_parcial = (resultado_stt.get("text_parcial") or resultado_stt.get("text") or "").strip()
+                if texto_parcial:
+                    self._ultimo_texto_transcrito = texto_parcial
+                    gerenciador_historico.marcar_escrito_nao_enviado(
+                        id_registro=id_registro,
+                        duracao_ms=duracao_ms,
+                        texto_bruto=texto_parcial,
+                        texto_final=texto_parcial,
+                        tom=configuracoes.tom,
+                        provedor=resultado_stt.get("provider"),
+                        caminho_audio=str(caminho_audio),
+                        motivo=f"Transcrição parcial preservada — {mensagem_erro}",
+                        arquivos_fatias=lista_fatias or None,
+                    )
+                    try:
+                        pyperclip.copy(texto_parcial)
+                    except Exception:
+                        pass
+                    self._emitir_toast(
+                        "Transcrição parcial salva",
+                        "Texto parcial copiado — fatias preservadas",
+                        tipo="aviso",
+                        duracao_segundos=4.0,
+                    )
+                    self._definir_status("error", mensagem_erro)
+                    self._notificar_conclusao_transcricao(texto_parcial, False)
+                    self._registrar_falha_operacional(mensagem_erro)
+                    return
+
                 gerenciador_historico.marcar_erro(
                     id_registro,
                     duracao_ms,
@@ -513,9 +737,17 @@ class ServicoVoz:
                     caminho_audio=str(caminho_audio),
                     arquivos_fatias=lista_fatias or None,
                 )
+                self._emitir_toast(
+                    "Falha na transcrição",
+                    "Áudio e fatias salvos para recuperação",
+                    tipo="erro",
+                    duracao_segundos=4.0,
+                )
                 self._definir_status("error", mensagem_erro)
+                self._registrar_falha_operacional(mensagem_erro)
                 return
 
+            self._erros_consecutivos = 0
             texto_bruto = resultado_stt["text"].strip()
             provedor_usado = resultado_stt.get("provider", configuracoes.provedor)
 
@@ -566,7 +798,13 @@ class ServicoVoz:
                 )
 
             if not inserido:
-                inserido = exibir_alerta_selecao_campo(texto_final)
+                if bool(getattr(configuracoes, "alerta_modal_sem_foco", False)):
+                    inserido = exibir_alerta_selecao_campo(texto_final)
+                else:
+                    try:
+                        pyperclip.copy(texto_final)
+                    except Exception:
+                        pass
 
             if inserido:
                 gerenciador_historico.marcar_enviado(
@@ -587,6 +825,12 @@ class ServicoVoz:
                         except Exception:
                             pass
                 self._definir_status("idle", "Concluído e enviado")
+                self._emitir_toast(
+                    "Texto inserido",
+                    f"Motor: {_rotular_provedor(provedor_usado)}",
+                    tipo="sucesso",
+                    duracao_segundos=2.4,
+                )
             else:
                 gerenciador_historico.marcar_escrito_nao_enviado(
                     id_registro=id_registro,
@@ -597,10 +841,16 @@ class ServicoVoz:
                     gramatica_corrigida=gramatica_aplicada,
                     provedor=provedor_usado,
                     caminho_audio=str(caminho_audio),
-                    motivo="Texto transcrito com sucesso, mas a inserção automática no cursor falhou (salvo para recuperação)",
+                    motivo="Texto transcrito e copiado — inserção automática no cursor não confirmada",
                     arquivos_fatias=lista_fatias or None,
                 )
-                self._definir_status("idle", "Transcrito (salvo na recuperação)")
+                self._definir_status("idle", "Copiado — clique no campo e dê Cmd+V")
+                self._emitir_toast(
+                    "Copiado para Cmd+V",
+                    "Nenhum campo focado — bolha ativa por 40s",
+                    tipo="aviso",
+                    duracao_segundos=3.5,
+                )
 
             self._notificar_conclusao_transcricao(
                 texto_final, bool(foco_confirmado and inserido)
@@ -615,6 +865,8 @@ class ServicoVoz:
                 arquivos_fatias=lista_fatias or None,
             )
             self._definir_status("error", str(erro))
+            self._emitir_toast("Erro inesperado", str(erro)[:70], tipo="erro", duracao_segundos=4.0)
+            self._registrar_falha_operacional(str(erro))
 
     def cancelar_gravacao(self) -> bool:
         """Cancela a gravação atual preservando o áudio em OGG e marcando como cancelado no histórico."""
@@ -742,9 +994,20 @@ class ServicoVoz:
                 self._escutador = None
                 return False
 
+    def forcar_recriacao_escutador(self) -> bool:
+        """Encerra o listener atual (mesmo se vivo com CGEventTap travado) e cria uma nova instância."""
+        with self._trava_escuta:
+            if self._escutador is not None:
+                try:
+                    self._escutador.stop()
+                except Exception:
+                    pass
+                self._escutador = None
+            return self._criar_ou_garantir_escutador()
+
     def _laco_supervisao_escutador(self) -> None:
-        """Verifica a cada 10s se o listener global morreu e tenta recriá-lo silenciosamente."""
-        while not self._evento_parar_supervisao.wait(timeout=10.0):
+        """Verifica a cada 8s se o listener global morreu e tenta recriá-lo silenciosamente."""
+        while not self._evento_parar_supervisao.wait(timeout=8.0):
             if not self._escuta_desejada:
                 break
             if not self.escuta_ativa:
@@ -809,6 +1072,8 @@ class ServicoVoz:
             "modo_atual": self.modo_atual,
             "nivel_voz": float(gravador.nivel_atual),
             "escuta_ativa": self.escuta_ativa,
+            "erros_consecutivos": self._erros_consecutivos,
+            "provedor_ativo_efetivo": transcritor.obter_ultimo_provedor_utilizado(),
         }
 
 

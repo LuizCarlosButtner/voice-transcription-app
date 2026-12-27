@@ -72,6 +72,17 @@ def _configurar_ambiente_saudavel(monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 
     monkeypatch.setattr(recorder.gravador, "recarregar_dispositivos", recarregar_falso)
     monkeypatch.setattr(recorder.gravador, "sondar_microfone", sondar_falso)
+    monkeypatch.setattr(
+        recorder.gravador,
+        "executar_gravacao_teste_curta",
+        lambda duracao_segundos=1.2: {
+            "ok": True,
+            "quadros_capturados": 12,
+            "duracao_ms": int(duracao_segundos * 1000),
+            "amplitude_max": 900,
+            "detalhe": "Captura curta simulada OK",
+        },
+    )
     monkeypatch.setattr(recorder.gravador, "_esta_gravando", False, raising=False)
 
     monkeypatch.setattr(
@@ -109,6 +120,8 @@ def test_autoteste_completo_cinco_etapas_e_ultimo_relatorio(
         "permissoes_macos",
         "subsistema_audio",
         "escutador_atalho",
+        "gravacao_real_teste",
+        "contingencia_stt_local",
     }
     assert etapas_esperadas.issubset(set(etapas.keys()))
     for nome_etapa in etapas_esperadas:
@@ -204,7 +217,9 @@ def test_cenario_falha_sem_chave_groq_e_sem_contingencia(
     """Simula ausência simultânea de GROQ_API_KEY e do modelo local SenseVoice."""
     import config
     import protocolo_inicializacao as mod_proto
+    import providers.apple_speech as mod_apple
     import providers.sensevoice as mod_sensevoice
+    import providers.whisper_local as mod_whisper
     from protocolo_inicializacao import ProtocoloInicializacao
 
     _configurar_ambiente_saudavel(monkeypatch)
@@ -214,6 +229,12 @@ def test_cenario_falha_sem_chave_groq_e_sem_contingencia(
     monkeypatch.setattr(
         mod_sensevoice.ProvedorSenseVoice, "esta_disponivel", lambda _self: False
     )
+    monkeypatch.setattr(
+        mod_apple.ProvedorAppleSpeech, "esta_disponivel", lambda _self, idioma="pt": False
+    )
+    monkeypatch.setattr(
+        mod_whisper.ProvedorWhisperLocal, "esta_disponivel", lambda _self: False
+    )
 
     instancia_protocolo = ProtocoloInicializacao()
     relatorio = instancia_protocolo.executar_autoteste(
@@ -221,6 +242,7 @@ def test_cenario_falha_sem_chave_groq_e_sem_contingencia(
     )
 
     assert relatorio["etapas"]["chaves_provedores"]["ok"] is False
+    assert relatorio["etapas"]["contingencia_stt_local"]["ok"] is False
     assert relatorio["ok"] is False
 
 

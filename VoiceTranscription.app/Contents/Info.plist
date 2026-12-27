@@ -24,6 +24,8 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>O Voice Transcription necessita do microfone para converter sua fala em texto em qualquer aplicativo.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>O Voice Transcription utiliza o reconhecimento de fala offline nativo do macOS como contingência local quando o serviço em nuvem está indisponível.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>O Voice Transcription utiliza eventos de acessibilidade para colar o texto transcrito diretamente no cursor do aplicativo em foco.</string>
 </dict>

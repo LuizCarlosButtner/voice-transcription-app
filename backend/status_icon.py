@@ -63,7 +63,7 @@ MODOS_ACIONAMENTO = [
 ]
 
 MODOS_BOLHA_RECUPERACAO = [
-    ("sempre", "Sempre exibir após falar (20s)"),
+    ("sempre", "Sempre exibir após falar (40s)"),
     ("somente_falha", "Somente se falhar foco/inserção"),
     ("desativada", "Desativada"),
 ]
@@ -173,7 +173,7 @@ class AplicativoBandejaVoz(rumps.App):
         self.menu.add(self.menu_recuperacao)
         self._atualizar_menu_recuperacao()
 
-        self.menu_bolha_recuperacao = rumps.MenuItem("🫧 Bolha Pós-Fala (20s)")
+        self.menu_bolha_recuperacao = rumps.MenuItem("🫧 Bolha Pós-Fala (40s)")
         self._itens_modo_bolha: dict[str, rumps.MenuItem] = {}
         self._itens_acao_bolha: dict[str, rumps.MenuItem] = {}
         modo_bolha_ativo = configuracoes.modo_bolha_recuperacao or "sempre"
@@ -303,9 +303,13 @@ class AplicativoBandejaVoz(rumps.App):
             )
         )
 
-        # Conecta conclusão de transcrição para acionar a bolha de 20s e inicia overlay/animação
+        # Conecta callbacks do serviço (bolha 40s, toasts nativos, auto-reinício e despertar do Mac)
+        self._observador_wake = None
         if self.servico_ref is not None:
             self.servico_ref.ao_concluir_transcricao = self.ao_concluir_transcricao_servico
+            self.servico_ref.ao_exibir_toast = self.ao_exibir_toast_servico
+            self.servico_ref.ao_solicitar_reinicio = self.ao_solicitar_reinicio_automatico
+        self._registrar_observador_despertar()
         overlay_flutuante.iniciar()
         self._thread_animacao = threading.Thread(
             target=self._laco_animacao,
@@ -453,13 +457,68 @@ class AplicativoBandejaVoz(rumps.App):
         if modo_bolha == "somente_falha" and inserido_confirmado:
             return
 
-        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 20))
+        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 40))
         overlay_flutuante.exibir_bolha_recuperacao(
             texto=texto_limpo,
             falha_foco=not inserido_confirmado,
             duracao_segundos=duracao,
             ao_clicar=self._ao_clicar_bolha_recuperacao,
         )
+
+    def ao_exibir_toast_servico(
+        self,
+        titulo: str,
+        subtitulo: str = "",
+        tipo: str = "info",
+        duracao_segundos: float = 2.8,
+        persistente: bool = False,
+    ) -> None:
+        """Encaminha pop-ups toast emitidos pelo serviço para o overlay nativo."""
+        overlay_flutuante.exibir_toast(
+            titulo=titulo,
+            subtitulo=subtitulo,
+            tipo=tipo,
+            duracao_segundos=duracao_segundos,
+            persistente=persistente,
+        )
+
+    def ao_solicitar_reinicio_automatico(self, motivo: str) -> None:
+        """Executa reinício limpo automático quando falhas consecutivas persistem após auto-reparo."""
+        print(f"[BANDEJA] Auto-reinício acionado: {motivo}")
+        _despachar_para_thread_principal(lambda: self.ao_clicar_reiniciar(None))
+
+    def _registrar_observador_despertar(self) -> None:
+        """Monitora despertar do macOS (Wake) para recarregar áudio e recriar listener do atalho."""
+        try:
+            import objc
+
+            class ObservadorWakeMac(AppKit.NSObject):
+                def init(self_obs):
+                    self_obs = objc.super(ObservadorWakeMac, self_obs).init()
+                    if self_obs is None:
+                        return None
+                    self_obs._servico = None
+                    return self_obs
+
+                def aoAcordarSistema_(self_obs, _notificacao) -> None:
+                    if self_obs._servico is not None and hasattr(
+                        self_obs._servico, "tratar_despertar_sistema"
+                    ):
+                        self_obs._servico.tratar_despertar_sistema()
+
+            obs = ObservadorWakeMac.alloc().init()
+            obs._servico = self.servico_ref
+            centro = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+            if hasattr(AppKit, "NSWorkspaceDidWakeNotification"):
+                centro.addObserver_selector_name_object_(
+                    obs,
+                    "aoAcordarSistema:",
+                    AppKit.NSWorkspaceDidWakeNotification,
+                    None,
+                )
+            self._observador_wake = obs
+        except Exception as erro:
+            print(f"[BANDEJA] Aviso ao registrar observador de despertar: {erro}")
 
     def ao_alternar_traducao(self, remetente) -> None:
         novo_estado = not bool(remetente.state)
@@ -650,7 +709,7 @@ class AplicativoBandejaVoz(rumps.App):
             message=(
                 "Digite quantos segundos de silêncio contínuo aguardar antes de "
                 "encerrar e transcrever automaticamente:\n\n"
-                f"Atual: {configuracoes.parada_silencio_segundos}s (Padrão: 60s)"
+                f"Atual: {configuracoes.parada_silencio_segundos}s (Padrão: 120s)"
             ),
             title="Auto-Parada por Silêncio",
             default_text=str(configuracoes.parada_silencio_segundos),
@@ -679,8 +738,10 @@ class AplicativoBandejaVoz(rumps.App):
     def ao_executar_autoteste(self, _remetente) -> None:
         """Executa o protocolo completo de autoteste de inicialização e resume o resultado."""
         def _rodar_diagnostico() -> None:
-            relatorio = protocolo_inicializacao.executar_autoteste(
-                servico_voz_ref=self.servico_ref
+            relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+                servico_voz_ref=self.servico_ref,
+                recarregar_audio=True,
+                executar_teste_gravacao=True,
             )
             saudavel = bool(relatorio.get("ok"))
             duracao = relatorio.get("duracao_ms", 0)
@@ -694,7 +755,7 @@ class AplicativoBandejaVoz(rumps.App):
 
             if saudavel and not falhas:
                 subtitulo = "Autoteste Concluído: 100% Saudável"
-                resumo = f"Todas as {len(etapas) or 5} etapas verificadas em {duracao}ms."
+                resumo = f"Todas as {len(etapas) or 7} etapas verificadas em {duracao}ms."
             else:
                 subtitulo = "Autoteste: Atenção Necessária"
                 lista_falhas = ", ".join(falhas) if falhas else "verifique o Painel Web"

@@ -20,6 +20,7 @@ try:
     from active_app import (
         ativar_acessibilidade_aprimorada,
         eh_elemento_editavel,
+        encontrar_areas_web_ax,
         obter_aplicativo_ativo,
         obter_atributo_texto_ax,
         obter_janela_focada_ax,
@@ -31,6 +32,7 @@ except ImportError:
     from backend.active_app import (
         ativar_acessibilidade_aprimorada,
         eh_elemento_editavel,
+        encontrar_areas_web_ax,
         obter_aplicativo_ativo,
         obter_atributo_texto_ax,
         obter_janela_focada_ax,
@@ -61,11 +63,23 @@ _TERMOS_SEMANTICOS_CHAT = (
     "chat",
     "prompt",
     "digite",
+    "escreva",
     "pergunt",
+    "gemini",
+    "claude",
+    "chatgpt",
     "ask",
     "escrev",
     "reply",
     "resposta",
+    "comentário",
+    "comentario",
+    "comment",
+    "composer",
+    "enviar",
+    "nota",
+    "assunto",
+    "corpo",
 )
 
 _TERMOS_BARRA_ENDERECO = (
@@ -75,6 +89,32 @@ _TERMOS_BARRA_ENDERECO = (
     "url",
     "omnibox",
     "pesquisar ou digitar",
+)
+
+_TERMOS_PESQUISA_LATERAL = (
+    "buscar",
+    "search",
+    "filtrar",
+    "find",
+    "pesquisar conversa",
+    "pesquisar",
+    "procurar",
+)
+
+_PISTAS_NAVEGADOR_ELECTRON = (
+    "chrome",
+    "safari",
+    "arc",
+    "brave",
+    "edge",
+    "firefox",
+    "electron",
+    "code",
+    "cursor",
+    "slack",
+    "discord",
+    "whatsapp",
+    "notion",
 )
 
 _ATRIBUTOS_DESCRICAO_AX = (
@@ -311,10 +351,31 @@ def calcular_pontuacao_relevancia(
             pontuacao -= 220.0
 
     if quadro_janela is not None and quadro_janela[3] > 0:
-        jy, jaltura = float(quadro_janela[1]), float(quadro_janela[3])
+        jx, jy, jlargura, jaltura = (
+            float(quadro_janela[0]),
+            float(quadro_janela[1]),
+            float(quadro_janela[2]),
+            float(quadro_janela[3]),
+        )
         posicao_relativa_y = (centro_y - jy) / jaltura
         if 0.35 <= posicao_relativa_y <= 1.05:
             pontuacao += 35.0
+        # Bônus para compositores largos posicionados no terço inferior da janela
+        if jlargura > 0 and posicao_relativa_y >= 0.55 and float(largura) >= 0.30 * jlargura:
+            pontuacao += 45.0
+        # Penaliza campos estreitos de busca na barra lateral esquerda
+        if jlargura > 0:
+            x_relativo = (float(x) - jx) / jlargura
+            if x_relativo < 0.22 and float(largura) < 0.28 * jlargura:
+                pontuacao -= 95.0
+
+    # Penaliza campos de pesquisa/filtro quando concorrem com compositores de chat/texto
+    indicio_pesquisa = papel == "AXSearchField" or (
+        any(termo in descricao_minuscula for termo in _TERMOS_PESQUISA_LATERAL)
+        and not any(termo in descricao_minuscula for termo in _TERMOS_SEMANTICOS_CHAT)
+    )
+    if indicio_pesquisa:
+        pontuacao -= 130.0
 
     return pontuacao
 
@@ -361,14 +422,14 @@ def _coletar_candidatos_pontuados(
 
 
 def cacar_input_visivel(profundidade_maxima: Optional[int] = None) -> Optional[Any]:
-    """Localiza e ordena por relevância o melhor campo editável visível no aplicativo ativo."""
+    """Localiza e ordena por relevância o melhor campo editável visível na aba ou janela ativa."""
     if profundidade_maxima is None:
         try:
             limite_profundidade = int(
-                getattr(_ler_configuracoes_atuais(), "profundidade_busca_ax", 18)
+                getattr(_ler_configuracoes_atuais(), "profundidade_busca_ax", 28)
             )
         except Exception:
-            limite_profundidade = 18
+            limite_profundidade = 28
     else:
         limite_profundidade = int(profundidade_maxima)
 
@@ -376,6 +437,11 @@ def cacar_input_visivel(profundidade_maxima: Optional[int] = None) -> Optional[A
     pid = int(dados_app.get("pid") or 0)
     if pid <= 0:
         return None
+
+    nome_app_baixo = str(dados_app.get("name") or "").lower()
+    eh_navegador_ou_electron = any(
+        pista in nome_app_baixo for pista in _PISTAS_NAVEGADOR_ELECTRON
+    )
 
     try:
         elemento_app = AS.AXUIElementCreateApplication(pid)
@@ -390,11 +456,28 @@ def cacar_input_visivel(profundidade_maxima: Optional[int] = None) -> Optional[A
     )
 
     candidatos: List[Tuple[float, Any]] = []
+
+    # Estágio 1: busca prioritária dentro de AXWebArea (SPAs, chats e editores web)
     if janela_focada is not None:
+        areas_web = encontrar_areas_web_ax(janela_focada, profundidade_maxima=12)
+        for area in areas_web:
+            candidatos.extend(
+                _coletar_candidatos_pontuados(area, limite_profundidade, quadro_janela)
+            )
+        if not candidatos and eh_navegador_ou_electron and areas_web:
+            time.sleep(0.06)
+            for area in areas_web:
+                candidatos.extend(
+                    _coletar_candidatos_pontuados(area, limite_profundidade, quadro_janela)
+                )
+
+    # Estágio 2: janela focada inteira
+    if not candidatos and janela_focada is not None:
         candidatos = _coletar_candidatos_pontuados(
             janela_focada, limite_profundidade, quadro_janela
         )
 
+    # Estágio 3: raiz do aplicativo (contingência)
     if not candidatos:
         candidatos = _coletar_candidatos_pontuados(
             elemento_app, limite_profundidade, quadro_janela
@@ -515,6 +598,15 @@ def focar_elemento(
     if largura <= 0 or altura <= 0:
         return False
 
-    centro_x = float(x) + (float(largura) / 2.0)
-    centro_y = float(y) + (float(altura) / 2.0)
-    return _clicar_centro_e_restaurar_cursor(centro_x, centro_y)
+    # Em compositores muito largos (>360px), clica na área esquerda-centro para evitar
+    # atingir botões de anexo/microfone/enviar posicionados na borda direita.
+    if float(largura) > 360.0:
+        deslocamento_x = min(64.0, float(largura) * 0.25)
+        alvo_x = float(x) + deslocamento_x
+    else:
+        alvo_x = float(x) + (float(largura) / 2.0)
+    alvo_y = float(y) + (float(altura) / 2.0)
+    clicou = _clicar_centro_e_restaurar_cursor(alvo_x, alvo_y)
+    if clicou:
+        time.sleep(0.04)
+    return clicou

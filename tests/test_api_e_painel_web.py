@@ -58,6 +58,28 @@ def cliente_painel(
             "detalhe": "Sondagem simulada OK",
         },
     )
+    monkeypatch.setattr(
+        recorder.gravador,
+        "executar_gravacao_teste_curta",
+        lambda duracao_segundos=1.2: {
+            "ok": True,
+            "quadros_capturados": 10,
+            "duracao_ms": int(duracao_segundos * 1000),
+            "amplitude_max": 850,
+            "detalhe": "Captura curta simulada OK",
+        },
+    )
+    import providers.whisper_local as mod_whisper
+
+    monkeypatch.setattr(
+        mod_whisper.ProvedorWhisperLocal, "esta_disponivel", lambda _self: True
+    )
+    monkeypatch.setattr(
+        mod_proto,
+        "verificar_binario_operacional",
+        lambda: (True, "whisper-cli simulado OK"),
+        raising=False,
+    )
 
     estado_microfone_ok = lambda: "Authorized"
     permissao_ok = lambda *_a, **_kw: True

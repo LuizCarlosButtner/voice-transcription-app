@@ -202,6 +202,23 @@ class ReescritorTexto:
                 "warning": "GROQ_API_KEY ausente para reescrita; mantido texto bruto",
             }
 
+        try:
+            from transcriber import transcritor
+
+            if transcritor.provedor_em_cooldown("groq"):
+                return {
+                    "ok": True,
+                    "text": texto_bruto.strip(),
+                    "tone": tom_selecionado,
+                    "grammar_fixed": False,
+                    "translated": False,
+                    "took_ms": 0,
+                    "fallback_used": True,
+                    "warning": "Groq em cooldown de cota; mantido texto bruto sem atraso",
+                }
+        except Exception:
+            pass
+
         if deve_traduzir:
             instrucao_sistema = INSTRUCOES_TRADUCAO_INGLES.get(
                 tom_selecionado,
@@ -234,6 +251,14 @@ class ReescritorTexto:
                         ultimo_codigo = cod
                         if cod == 200 and txt_res:
                             bloco_ok = txt_res
+                            break
+                        if cod == 429:
+                            try:
+                                from transcriber import transcritor
+
+                                transcritor.registrar_cooldown("groq", segundos=180.0)
+                            except Exception:
+                                pass
                             break
                         if cod not in (400, 404, 422):
                             break

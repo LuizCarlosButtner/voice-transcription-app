@@ -1,6 +1,7 @@
 """Inspeção de acessibilidade e descoberta de elementos de texto no macOS."""
 
 from collections import deque
+import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from AppKit import NSWorkspace
@@ -24,7 +25,27 @@ _PAPEIS_NAO_EDITAVEIS = {
     "AXButton",
 }
 
-_LIMITE_NOS_ARVORE_AX = 4000
+_TERMOS_DESCRICAO_EDITAVEL = (
+    "text entry",
+    "campo de texto",
+    "caixa de texto",
+    "editor",
+    "text area",
+    "textbox",
+)
+
+_CLASSES_DOM_EDITAVEIS = (
+    "prosemirror",
+    "ql-editor",
+    "drafteditor",
+    "monaco-editor",
+    "cm-content",
+    "textbox",
+    "contenteditable",
+)
+
+_LIMITE_NOS_ARVORE_AX = 8000
+_ORCAMENTO_TEMPO_ARVORE_SEGUNDOS = 0.18
 
 
 def acessibilidade_ativa(exibir_prompt: bool = False) -> bool:
@@ -133,6 +154,9 @@ def eh_elemento_editavel(elemento: Any) -> bool:
     if papel in PAPEIS_CAMPO_TEXTO:
         return True
 
+    if papel in _PAPEIS_NAO_EDITAVEIS or papel == "AXStaticText":
+        return False
+
     try:
         erro_editavel, valor_editavel = AS.AXUIElementCopyAttributeValue(
             elemento, "AXEditable", None
@@ -142,16 +166,38 @@ def eh_elemento_editavel(elemento: Any) -> bool:
     except Exception:
         pass
 
-    if papel not in _PAPEIS_NAO_EDITAVEIS:
-        try:
-            funcao_ajustavel = getattr(AS, "AXUIElementIsAttributeSettable", None)
-            if funcao_ajustavel is not None:
-                atributo_valor = getattr(AS, "kAXValueAttribute", "AXValue")
-                erro_aj, ajustavel = funcao_ajustavel(elemento, atributo_valor, None)
-                if erro_aj == 0 and bool(ajustavel):
-                    return True
-        except Exception:
-            pass
+    subpapel = obter_atributo_texto_ax(elemento, "AXSubrole")
+    if subpapel in ("AXTextArea", "AXSearchField", "AXTextField"):
+        return True
+
+    papel_aria = obter_atributo_texto_ax(elemento, "AXARIARole").lower()
+    if papel_aria in ("textbox", "combobox", "searchbox"):
+        return True
+
+    desc_papel = obter_atributo_texto_ax(elemento, "AXRoleDescription").lower()
+    if desc_papel and any(termo in desc_papel for termo in _TERMOS_DESCRICAO_EDITAVEL):
+        return True
+
+    try:
+        erro_dom, classes_dom = AS.AXUIElementCopyAttributeValue(
+            elemento, "AXDOMClassList", None
+        )
+        if erro_dom == 0 and classes_dom:
+            texto_classes = " ".join(str(c) for c in classes_dom).lower()
+            if any(classe in texto_classes for classe in _CLASSES_DOM_EDITAVEIS):
+                return True
+    except Exception:
+        pass
+
+    try:
+        funcao_ajustavel = getattr(AS, "AXUIElementIsAttributeSettable", None)
+        if funcao_ajustavel is not None:
+            atributo_valor = getattr(AS, "kAXValueAttribute", "AXValue")
+            erro_aj, ajustavel = funcao_ajustavel(elemento, atributo_valor, None)
+            if erro_aj == 0 and bool(ajustavel):
+                return True
+    except Exception:
+        pass
 
     return False
 
@@ -229,10 +275,48 @@ def _chave_identidade_ax(elemento: Any) -> Any:
         return ("id_objeto", id(elemento))
 
 
+def encontrar_areas_web_ax(raiz: Any, profundidade_maxima: int = 12) -> List[Any]:
+    """Localiza rapidamente todos os nós AXWebArea visíveis na janela antes de percorrer a aba."""
+    if raiz is None or profundidade_maxima <= 0:
+        return []
+    if obter_papel_ax(raiz) == "AXWebArea":
+        return [raiz]
+
+    areas: List[Any] = []
+    fila = deque([(raiz, 0)])
+    visitados = {_chave_identidade_ax(raiz)}
+    nos_vistos = 0
+    prazo = time.monotonic() + _ORCAMENTO_TEMPO_ARVORE_SEGUNDOS
+
+    while fila and nos_vistos < 1500 and time.monotonic() < prazo:
+        atual, prof = fila.popleft()
+        if prof >= profundidade_maxima:
+            continue
+        for filho in obter_filhos_ax(atual):
+            if filho is None:
+                continue
+            chave = _chave_identidade_ax(filho)
+            if chave in visitados:
+                continue
+            visitados.add(chave)
+            nos_vistos += 1
+            if _elemento_oculto_ax(filho):
+                continue
+            if obter_papel_ax(filho) == "AXWebArea":
+                areas.append(filho)
+                continue
+            if prof + 1 < profundidade_maxima:
+                fila.append((filho, prof + 1))
+
+    return areas
+
+
 def percorrer_arvore_ax_contextual(
-    raiz: Any, profundidade_maxima: int = 18
+    raiz: Any,
+    profundidade_maxima: int = 28,
+    tempo_limite_segundos: float = _ORCAMENTO_TEMPO_ARVORE_SEGUNDOS,
 ) -> Iterator[Tuple[Any, bool]]:
-    """Percorre a árvore AX em largura podando nós ocultos e indicando ancestral AXWebArea."""
+    """Percorre a árvore AX em largura com orçamento de tempo, podando nós ocultos e marcando AXWebArea."""
     if raiz is None or profundidade_maxima <= 0:
         return
     if _elemento_oculto_ax(raiz):
@@ -244,8 +328,11 @@ def percorrer_arvore_ax_contextual(
     fila = deque([(raiz, 0, dentro_web_inicial)])
     visitados = {_chave_identidade_ax(raiz)}
     nos_inspecionados = 0
+    prazo = time.monotonic() + max(0.05, float(tempo_limite_segundos))
 
     while fila and nos_inspecionados < _LIMITE_NOS_ARVORE_AX:
+        if (nos_inspecionados & 63) == 0 and time.monotonic() >= prazo:
+            break
         elemento_atual, profundidade_atual, ancestral_web = fila.popleft()
         if profundidade_atual >= profundidade_maxima:
             continue

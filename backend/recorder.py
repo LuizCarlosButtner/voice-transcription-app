@@ -287,10 +287,11 @@ class GravadorAudio:
         self._dispositivo_ativo_indice: Optional[int] = None
         self._dispositivo_ativo_nome: Optional[str] = None
 
-        # Controle de fatias contínuas de segurança (sem concatenação O(N²) sob trava)
+        # Controle de fatias contínuas de segurança com sobreposição ±1s
         self._id_sessao: Optional[str] = None
         self._amostras_totais: int = 0
         self._amostras_descarregadas: int = 0
+        self._amostras_logicas_salvas: int = 0
         self._indice_quadro_fatia: int = 0
         self._indice_fatia: int = 0
         self._arquivos_fatias: list[Path] = []
@@ -429,6 +430,145 @@ class GravadorAudio:
                 "detalhe": f"Erro no subsistema de áudio: {erro}",
             }
 
+    def executar_gravacao_teste_curta(self, duracao_segundos: float = 1.2) -> dict:
+        """
+        Realiza captura real curta (1–2s) para validar microfone, recebimento de quadros
+        PCM e gravação/leitura OGG em pasta temporária sem afetar o histórico.
+        """
+        import tempfile
+        import soundfile as sf
+
+        status_permissao = obter_status_microfone_macos()
+        if status_permissao in ("Denied", "Restricted"):
+            return {
+                "ok": False,
+                "quadros_capturados": 0,
+                "duracao_ms": 0,
+                "detalhe": f"Permissão de microfone bloqueada no macOS ({status_permissao})",
+            }
+
+        with self._trava:
+            if self._esta_gravando:
+                return {
+                    "ok": True,
+                    "pulado": True,
+                    "quadros_capturados": 0,
+                    "duracao_ms": 0,
+                    "detalhe": "Gravação ativa em andamento — teste curto adiado",
+                }
+
+        duracao_alvo = max(0.4, min(3.0, float(duracao_segundos or 1.2)))
+        ultimo_erro = "Nenhum quadro de áudio capturado"
+
+        for tentativa in range(2):
+            if tentativa > 0:
+                self.recarregar_dispositivos()
+                time.sleep(0.15)
+
+            caminho_tmp: Optional[Path] = None
+            try:
+                import sounddevice as sd
+
+                indice = selecionar_dispositivo_entrada(recarregar=False)
+                nome_dispositivo, taxa_padrao = self._obter_info_dispositivo(indice)
+                taxas_tentativa = [self.taxa_amostragem]
+                if taxa_padrao != self.taxa_amostragem:
+                    taxas_tentativa.append(taxa_padrao)
+
+                quadros_teste: list[np.ndarray] = []
+
+                def _retorno_teste(dados_entrada, _quadros, _tempo, _status) -> None:
+                    quadros_teste.append(dados_entrada.copy())
+
+                fluxo_teste = None
+                taxa_ativa = self.taxa_amostragem
+                erro_abertura: Optional[Exception] = None
+                for taxa_cand in taxas_tentativa:
+                    try:
+                        candidato = sd.InputStream(
+                            samplerate=taxa_cand,
+                            channels=self.canais,
+                            dtype=TIPO_AMOSTRA,
+                            device=indice,
+                            callback=_retorno_teste,
+                        )
+                        candidato.start()
+                        fluxo_teste = candidato
+                        taxa_ativa = taxa_cand
+                        break
+                    except Exception as erro_taxa:
+                        erro_abertura = erro_taxa
+
+                if fluxo_teste is None:
+                    ultimo_erro = f"Falha ao abrir fluxo de teste: {erro_abertura}"
+                    continue
+
+                inicio = time.monotonic()
+                try:
+                    time.sleep(duracao_alvo)
+                finally:
+                    try:
+                        fluxo_teste.stop()
+                        fluxo_teste.close()
+                    except Exception:
+                        pass
+                duracao_ms = int((time.monotonic() - inicio) * 1000)
+
+                if not quadros_teste:
+                    ultimo_erro = "Stream abriu, mas nenhum quadro PCM foi recebido"
+                    continue
+
+                bruto = np.concatenate(quadros_teste, axis=0)
+                reamostrado = _reamostrar_audio(bruto, taxa_ativa, self.taxa_amostragem)
+                pasta_tmp = Path(tempfile.mkdtemp(prefix="vt_autoteste_"))
+                caminho_tmp = pasta_tmp / "teste_curto.ogg"
+                salvo = salvar_arquivo_audio(reamostrado, caminho_tmp, self.taxa_amostragem)
+                info = sf.info(str(salvo))
+                amplitude = int(np.max(np.abs(reamostrado))) if len(reamostrado) > 0 else 0
+
+                try:
+                    salvo.unlink(missing_ok=True)
+                    caminho_tmp.unlink(missing_ok=True)
+                    pasta_tmp.rmdir()
+                except Exception:
+                    pass
+
+                if float(info.duration or 0.0) <= 0.1:
+                    ultimo_erro = "Arquivo OGG de teste gerou duração inválida"
+                    continue
+
+                return {
+                    "ok": True,
+                    "quadros_capturados": len(quadros_teste),
+                    "amostras": int(len(reamostrado)),
+                    "duracao_ms": duracao_ms,
+                    "amplitude_max": amplitude,
+                    "dispositivo_nome": nome_dispositivo or "Microfone Padrão",
+                    "taxa_amostragem": taxa_ativa,
+                    "tentativas": tentativa + 1,
+                    "detalhe": (
+                        f"Captura real OK ({float(info.duration):.1f}s, {len(quadros_teste)} blocos, "
+                        f"pico={amplitude}) em {nome_dispositivo or 'Microfone Padrão'}"
+                    ),
+                }
+            except Exception as erro:
+                ultimo_erro = f"Erro durante gravação de teste: {erro}"
+            finally:
+                if caminho_tmp is not None:
+                    try:
+                        caminho_tmp.unlink(missing_ok=True)
+                        caminho_tmp.parent.rmdir()
+                    except Exception:
+                        pass
+
+        return {
+            "ok": False,
+            "quadros_capturados": 0,
+            "duracao_ms": 0,
+            "tentativas": 2,
+            "detalhe": ultimo_erro,
+        }
+
     def _retorno_audio(self, dados_entrada, quadros, info_tempo, status_fluxo) -> None:
         if status_fluxo:
             pass
@@ -531,13 +671,49 @@ class GravadorAudio:
         )
         self._thread_escrita_fatias.start()
 
+    def _calcular_janela_fatia(
+        self,
+        quadros: list[np.ndarray],
+        inicio_amostra: int,
+        fim_amostra: int,
+    ) -> list[np.ndarray]:
+        """Recorta exatamente `[inicio_amostra, fim_amostra)` a partir da lista de blocos capturados."""
+        recorte: list[np.ndarray] = []
+        cursor = 0
+        for bloco in quadros:
+            tam = len(bloco)
+            proximo = cursor + tam
+            if proximo <= inicio_amostra:
+                cursor = proximo
+                continue
+            if cursor >= fim_amostra:
+                break
+            ini_local = max(0, inicio_amostra - cursor)
+            fim_local = min(tam, fim_amostra - cursor)
+            if fim_local > ini_local:
+                recorte.append(bloco[ini_local:fim_local].copy())
+            cursor = proximo
+        return recorte
+
+    def _calcular_sobreposicao_efetiva(self, segundos_fatia: int, taxa_captura: int) -> int:
+        """Retorna amostras de overlap (±1s) limitadas para fatias curtas de teste."""
+        configuracoes = obter_configuracoes()
+        overlap_cfg = float(getattr(configuracoes, "sobreposicao_fatia_segundos", 1.0) or 0.0)
+        amostras_overlap = int(max(0.0, overlap_cfg) * taxa_captura)
+        if segundos_fatia <= 2:
+            return min(amostras_overlap, max(0, int(segundos_fatia * taxa_captura * 0.2)))
+        return min(amostras_overlap, int(segundos_fatia * taxa_captura * 0.25))
+
     def _verificar_gravacao_fatia(self) -> None:
-        """Separa fatias novas em O(1) sob trava e delega escrita em disco para thread dedicada."""
+        """
+        Separa fatias contínuas (30s) com janela de sobreposição (±1s antes e depois)
+        para nunca perder frases na fronteira entre blocos.
+        """
         configuracoes = obter_configuracoes()
         if not configuracoes.backup_fatias_ativo:
             return
 
-        segundos_inicio = max(1, configuracoes.inicio_fatias_segundos or 40)
+        segundos_inicio = max(1, configuracoes.inicio_fatias_segundos or 30)
         segundos_fatia = max(1, configuracoes.duracao_fatia_segundos or 30)
 
         with self._trava:
@@ -547,19 +723,33 @@ class GravadorAudio:
             taxa_captura = self._taxa_captura_ativa or self.taxa_amostragem
             limiar_inicio_amostras = int(segundos_inicio * taxa_captura)
             limiar_fatia_amostras = int(segundos_fatia * taxa_captura)
+            overlap_amostras = self._calcular_sobreposicao_efetiva(segundos_fatia, taxa_captura)
 
             total_amostras = self._amostras_totais
-            amostras_pendentes = total_amostras - self._amostras_descarregadas
+            amostras_pendentes = total_amostras - self._amostras_logicas_salvas
 
             if (
                 total_amostras >= limiar_inicio_amostras
-                and amostras_pendentes >= limiar_fatia_amostras
+                and amostras_pendentes >= limiar_fatia_amostras + (
+                    0 if segundos_fatia <= 2 else overlap_amostras
+                )
             ):
-                quadros_novos = self._quadros[self._indice_quadro_fatia :]
+                fim_logico = (
+                    self._amostras_logicas_salvas + limiar_fatia_amostras
+                    if self._indice_fatia > 0
+                    else min(total_amostras, limiar_inicio_amostras)
+                )
+                inicio_janela = max(0, self._amostras_logicas_salvas - overlap_amostras)
+                fim_janela = min(total_amostras, fim_logico + overlap_amostras)
+
+                quadros_novos = self._calcular_janela_fatia(
+                    self._quadros, inicio_janela, fim_janela
+                )
                 if not quadros_novos:
                     return
+                self._amostras_logicas_salvas = fim_logico
+                self._amostras_descarregadas = fim_logico
                 self._indice_quadro_fatia = len(self._quadros)
-                self._amostras_descarregadas = total_amostras
                 indice_atual = self._indice_fatia
                 self._indice_fatia += 1
                 id_sessao = self._id_sessao or f"sessao_{int(time.time())}"
@@ -594,6 +784,7 @@ class GravadorAudio:
             self._id_sessao = id_sessao or f"rec_{int(time.time() * 1000)}"
             self._amostras_totais = 0
             self._amostras_descarregadas = 0
+            self._amostras_logicas_salvas = 0
             self._indice_quadro_fatia = 0
             self._indice_fatia = 0
             self._arquivos_fatias = []
@@ -689,7 +880,8 @@ class GravadorAudio:
                 }
 
             quadros_capturados = self._quadros
-            indice_pendente = self._indice_quadro_fatia
+            amostras_logicas_salvas = self._amostras_logicas_salvas
+            total_amostras = self._amostras_totais
             ja_tem_fatias = self._indice_fatia > 0
             indice_fatia_residual = self._indice_fatia
             self._quadros = []
@@ -698,18 +890,54 @@ class GravadorAudio:
         if self._thread_escrita_fatias is not None and self._thread_escrita_fatias.is_alive():
             self._fila_escrita_fatias.join()
 
-        # Grava o restante dos quadros como fatia final quando a sessão já entrou em modo fatiado
-        quadros_restantes = quadros_capturados[indice_pendente:] if ja_tem_fatias else []
-        if quadros_restantes:
-            try:
-                residual_bruto = np.concatenate(quadros_restantes, axis=0)
-                residual_final = _reamostrar_audio(residual_bruto, taxa_captura, self.taxa_amostragem)
-                destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
-                caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
-                with self._trava:
-                    self._arquivos_fatias.append(caminho_residual)
-            except Exception as erro:
-                print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
+        configuracoes = obter_configuracoes()
+        segundos_fatia = max(1, configuracoes.duracao_fatia_segundos or 30)
+        overlap_amostras = self._calcular_sobreposicao_efetiva(segundos_fatia, taxa_captura)
+
+        # Grava o restante dos quadros com overlap -1s quando a sessão já entrou em modo fatiado
+        if ja_tem_fatias and total_amostras > amostras_logicas_salvas:
+            inicio_residual = max(0, amostras_logicas_salvas - overlap_amostras)
+            quadros_restantes = self._calcular_janela_fatia(
+                quadros_capturados, inicio_residual, total_amostras
+            )
+            if quadros_restantes:
+                try:
+                    residual_bruto = np.concatenate(quadros_restantes, axis=0)
+                    residual_final = _reamostrar_audio(residual_bruto, taxa_captura, self.taxa_amostragem)
+                    destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
+                    caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
+                    with self._trava:
+                        self._arquivos_fatias.append(caminho_residual)
+                except Exception as erro:
+                    print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
+        elif (
+            configuracoes.backup_fatias_ativo
+            and not ja_tem_fatias
+            and total_amostras > int(segundos_fatia * taxa_captura * 1.1)
+        ):
+            # Garante fatiamento com overlap ±1s mesmo se a gravação terminou entre ciclos do supervisor
+            passo_amostras = int(segundos_fatia * taxa_captura)
+            cursor_logico = 0
+            idx_local = 0
+            while cursor_logico < total_amostras:
+                fim_logico = min(total_amostras, cursor_logico + passo_amostras)
+                ini_jan = max(0, cursor_logico - overlap_amostras)
+                fim_jan = min(total_amostras, fim_logico + overlap_amostras)
+                trecho = self._calcular_janela_fatia(quadros_capturados, ini_jan, fim_jan)
+                if trecho:
+                    try:
+                        bruto_t = np.concatenate(trecho, axis=0)
+                        final_t = _reamostrar_audio(bruto_t, taxa_captura, self.taxa_amostragem)
+                        destino_t = _obter_diretorio_audios() / f"{id_sessao}_chunk_{idx_local}.ogg"
+                        salvo_t = salvar_arquivo_audio(final_t, destino_t, self.taxa_amostragem)
+                        with self._trava:
+                            self._arquivos_fatias.append(salvo_t)
+                        idx_local += 1
+                    except Exception as erro:
+                        print(f"[GRAVADOR] Aviso ao gerar fatia consolidada: {erro}")
+                if fim_logico >= total_amostras:
+                    break
+                cursor_logico = fim_logico
 
         with self._trava:
             fatias_gravadas = list(self._arquivos_fatias)
@@ -800,7 +1028,8 @@ class GravadorAudio:
                 }
 
             quadros_capturados = self._quadros
-            indice_pendente = self._indice_quadro_fatia
+            amostras_logicas_salvas = self._amostras_logicas_salvas
+            total_amostras = self._amostras_totais
             ja_tem_fatias = self._indice_fatia > 0
             indice_fatia_residual = self._indice_fatia
             self._quadros = []
@@ -810,7 +1039,18 @@ class GravadorAudio:
             self._fila_escrita_fatias.join()
 
         # Grava o restante dos quadros como fatia final quando a sessão já entrou em modo fatiado
-        quadros_restantes = quadros_capturados[indice_pendente:] if ja_tem_fatias else []
+        configuracoes = obter_configuracoes()
+        segundos_fatia = max(1, configuracoes.duracao_fatia_segundos or 30)
+        overlap_amostras = self._calcular_sobreposicao_efetiva(segundos_fatia, taxa_captura)
+        quadros_restantes = (
+            self._calcular_janela_fatia(
+                quadros_capturados,
+                max(0, amostras_logicas_salvas - overlap_amostras),
+                total_amostras,
+            )
+            if ja_tem_fatias and total_amostras > amostras_logicas_salvas
+            else []
+        )
         if quadros_restantes:
             try:
                 residual_bruto = np.concatenate(quadros_restantes, axis=0)

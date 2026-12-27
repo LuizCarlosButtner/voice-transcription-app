@@ -66,8 +66,10 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
 
         relatorio = None
         try:
-            relatorio = protocolo_inicializacao.executar_autoteste(
-                servico_voz_ref=servico_voz
+            relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+                servico_voz_ref=servico_voz,
+                recarregar_audio=True,
+                executar_teste_gravacao=True,
             )
         except Exception as erro:
             print(f"[AVISO] Falha ao executar autoteste de inicialização: {erro}")
@@ -174,6 +176,18 @@ class AtualizacaoConfiguracoes(BaseModel):
         default=None,
         alias="fallback_provider",
     )
+    cadeia_provedores_contingencia: Optional[list[str]] = Field(
+        default=None,
+        alias="fallback_chain",
+    )
+    tentativas_por_provedor: Optional[int] = Field(
+        default=None,
+        alias="provider_max_retries",
+    )
+    modelo_whisper_local: Optional[str] = Field(
+        default=None,
+        alias="local_whisper_model",
+    )
     modelo_stt_groq: Optional[str] = Field(default=None, alias="groq_stt_model")
     modelo_llm_groq: Optional[str] = Field(default=None, alias="groq_llm_model")
     tom: Optional[str] = Field(default=None, alias="tone")
@@ -207,6 +221,10 @@ class AtualizacaoConfiguracoes(BaseModel):
         alias="click_to_focus_input",
     )
     profundidade_busca_ax: Optional[int] = Field(default=None, alias="ax_search_depth")
+    alerta_modal_sem_foco: Optional[bool] = Field(
+        default=None,
+        alias="no_focus_modal_alert",
+    )
     backup_fatias_ativo: Optional[bool] = Field(
         default=None,
         alias="chunk_backup_enabled",
@@ -216,6 +234,10 @@ class AtualizacaoConfiguracoes(BaseModel):
         alias="chunk_start_seconds",
     )
     duracao_fatia_segundos: Optional[int] = Field(default=None, alias="chunk_seconds")
+    sobreposicao_fatia_segundos: Optional[float] = Field(
+        default=None,
+        alias="chunk_overlap_seconds",
+    )
     parada_silencio_segundos: Optional[int] = Field(
         default=None,
         alias="silence_auto_stop_seconds",
@@ -231,6 +253,14 @@ class AtualizacaoConfiguracoes(BaseModel):
     duracao_bolha_recuperacao_segundos: Optional[int] = Field(
         default=None,
         alias="recovery_bubble_seconds",
+    )
+    exibir_toasts_nativos: Optional[bool] = Field(
+        default=None,
+        alias="native_toasts_enabled",
+    )
+    auto_reiniciar_apos_erros: Optional[int] = Field(
+        default=None,
+        alias="auto_restart_error_threshold",
     )
     endereco_host: Optional[str] = Field(default=None, alias="host")
     porta: Optional[int] = Field(default=None, alias="port")
@@ -297,9 +327,32 @@ def obter_status_geral() -> dict[str, Any]:
             "stats": gerenciador_historico.obter_estatisticas(),
             "daemon_state": servico_voz.obter_estado_tempo_real(),
             "startup_diagnostics": protocolo_inicializacao.obter_ultimo_relatorio(),
+            "providers_status": transcritor.obter_status_provedores(),
         }
     )
     return resposta
+
+
+@app.post("/provedores/resetar-cooldown")
+def resetar_cooldown_provedores() -> dict[str, Any]:
+    """Limpa manualmente qualquer pausa de cota ativa (ex.: após renovação de limite Groq)."""
+    transcritor.limpar_cooldown()
+    return {
+        "ok": True,
+        "providers_status": transcritor.obter_status_provedores(),
+    }
+
+
+@app.post("/provedores/testar-local")
+def testar_motor_stt_local() -> dict[str, Any]:
+    """Executa verificação rápida da camada local (Apple Speech offline e whisper.cpp)."""
+    etapa = protocolo_inicializacao._verificar_contingencia_stt_local()
+    return {
+        "ok": bool(etapa.get("ok", False)),
+        "detalhe": etapa.get("detalhe", ""),
+        "etapa": etapa,
+        "providers_status": transcritor.obter_status_provedores(),
+    }
 
 
 @app.get("/diagnostico")
@@ -315,10 +368,11 @@ def obter_diagnostico() -> dict[str, Any]:
 
 @app.post("/diagnostico/executar")
 def executar_diagnostico_agora() -> dict[str, Any]:
-    """Executa uma nova rodada completa do autoteste recarregando subsistemas de áudio."""
-    return protocolo_inicializacao.executar_autoteste(
+    """Executa nova rodada completa do autoteste de 7 etapas com auto-reparo."""
+    return protocolo_inicializacao.executar_autoteste_com_auto_reparo(
         servico_voz_ref=servico_voz,
         recarregar_audio=True,
+        executar_teste_gravacao=True,
     )
 
 
