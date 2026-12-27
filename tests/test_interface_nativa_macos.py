@@ -55,56 +55,56 @@ def _obter_alfa_pixel(bitmap, coord_x: int, coord_y: int) -> float:
 
 
 def test_quadro_alvo_e_renderizacao_em_memoria_visao_brilho_difuso():
-    """Valida dimensões 220x220px e renderização radial difusa sem corte nas bordas."""
+    """Valida dimensões 440x220px e renderização das ondas brancas sem corte nas bordas."""
     import floating_overlay
 
-    assert floating_overlay.LARGURA_PADRAO_OVERLAY == 220.0
+    assert floating_overlay.LARGURA_PADRAO_OVERLAY == 440.0
     assert floating_overlay.ALTURA_PADRAO_OVERLAY == 220.0
 
     quadro_alvo = floating_overlay._obter_quadro_alvo()
-    assert float(quadro_alvo.size.width) == 220.0
+    assert float(quadro_alvo.size.width) == 440.0
     assert float(quadro_alvo.size.height) == 220.0
 
     visao = floating_overlay.VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(
-        NSMakeRect(0.0, 0.0, 220.0, 220.0)
+        NSMakeRect(0.0, 0.0, 440.0, 220.0)
     )
     assert visao is not None
     assert visao.isOpaque() is False
 
-    # 1. Modo 'listening': brilho intenso no centro (110, 110) e alfa 0.0 nas bordas
+    # 1. Modo 'listening': brilho intenso no centro (220, 110) e alfa 0.0 nas bordas
     visao.definir_modo_visual("listening")
     for _ in range(4):
         assert visao.atualizar_animacao(0.85) is True
 
-    bitmap_ouvindo = _renderizar_visao_em_bitmap(visao, 220, 220)
-    assert _obter_alfa_pixel(bitmap_ouvindo, 110, 110) > 0.25
+    bitmap_ouvindo = _renderizar_visao_em_bitmap(visao, 440, 220)
+    assert _obter_alfa_pixel(bitmap_ouvindo, 220, 110) > 0.25
     assert _obter_alfa_pixel(bitmap_ouvindo, 0, 110) == 0.0
-    assert _obter_alfa_pixel(bitmap_ouvindo, 219, 110) == 0.0
-    assert _obter_alfa_pixel(bitmap_ouvindo, 110, 0) == 0.0
-    assert _obter_alfa_pixel(bitmap_ouvindo, 110, 219) == 0.0
+    assert _obter_alfa_pixel(bitmap_ouvindo, 439, 110) == 0.0
+    assert _obter_alfa_pixel(bitmap_ouvindo, 220, 0) == 0.0
+    assert _obter_alfa_pixel(bitmap_ouvindo, 220, 219) == 0.0
 
-    # 2. Modo 'processing': centro luminoso âmbar/rubi e bordas transparentes
+    # 2. Modo 'processing': centro luminoso e bordas transparentes
     visao.definir_modo_visual("processing")
     assert visao.atualizar_animacao(0.0) is True
 
-    bitmap_processando = _renderizar_visao_em_bitmap(visao, 220, 220)
-    assert _obter_alfa_pixel(bitmap_processando, 110, 110) > 0.20
+    bitmap_processando = _renderizar_visao_em_bitmap(visao, 440, 220)
+    assert _obter_alfa_pixel(bitmap_processando, 220, 110) > 0.20
     assert _obter_alfa_pixel(bitmap_processando, 0, 110) == 0.0
-    assert _obter_alfa_pixel(bitmap_processando, 219, 110) == 0.0
+    assert _obter_alfa_pixel(bitmap_processando, 439, 110) == 0.0
 
     # 3. Transição para 'idle' entra em 'esvaindo' (dissolução suave de 0.35s)
     visao.definir_modo_visual("idle")
     assert visao._modo_visual == "esvaindo"
-    bitmap_esvaindo = _renderizar_visao_em_bitmap(visao, 220, 220)
-    assert _obter_alfa_pixel(bitmap_esvaindo, 110, 110) > 0.0
+    bitmap_esvaindo = _renderizar_visao_em_bitmap(visao, 440, 220)
+    assert _obter_alfa_pixel(bitmap_esvaindo, 220, 110) > 0.0
     assert _obter_alfa_pixel(bitmap_esvaindo, 0, 110) == 0.0
-    assert _obter_alfa_pixel(bitmap_esvaindo, 219, 110) == 0.0
+    assert _obter_alfa_pixel(bitmap_esvaindo, 439, 110) == 0.0
 
     # 4. Ocultação imediata ('idle' puro): transparência total inclusive no centro
     visao.forcar_ocultacao_imediata()
     assert visao.atualizar_animacao(0.0) is False
-    bitmap_ocioso = _renderizar_visao_em_bitmap(visao, 220, 220)
-    assert _obter_alfa_pixel(bitmap_ocioso, 110, 110) == 0.0
+    bitmap_ocioso = _renderizar_visao_em_bitmap(visao, 440, 220)
+    assert _obter_alfa_pixel(bitmap_ocioso, 220, 110) == 0.0
 
 
 def test_ciclo_vida_overlay_flutuante_nativo_encerra_threads(

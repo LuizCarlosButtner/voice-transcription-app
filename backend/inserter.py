@@ -82,7 +82,7 @@ class InseridorTexto:
             agora = time.time()
             texto_formatado = texto.strip()
 
-            if (agora - self._ultimo_horario_insercao < 10.0) and adicionar_no_cursor:
+            if (agora - self._ultimo_horario_insercao < 60.0) and adicionar_no_cursor:
                 if texto_formatado and texto_formatado[0] not in " .,!?;:\n\t":
                     texto_formatado = " " + texto_formatado
 

@@ -62,6 +62,8 @@ let bufferDominioTempo = null;
 let fonteEventosServidor = null;
 let temporizadorReconexaoEventos = null;
 let nivelVisualSuavizado = 0;
+let aberturaSanfonaCanvas = 0;
+let bandasSuavizadasCanvas = new Array(13).fill(0);
 let modoVisualCanvas = "idle";
 let estavaAtivoNoDaemon = false;
 
@@ -299,7 +301,8 @@ function aplicarEstadoTempoRealDaemon(estadoRemoto) {
   if (estadoPainel.gravandoNoNavegador || estadoPainel.processandoNoNavegador) return;
 
   const gravandoMac = Boolean(estadoRemoto.esta_gravando || estadoRemoto.estado === "listening");
-  const processandoMac = Boolean(!gravandoMac && (estadoRemoto.esta_processando || estadoRemoto.estado === "processing"));
+  const fila = Number(estadoRemoto.tamanho_fila || 0);
+  const processandoMac = Boolean(!gravandoMac && (estadoRemoto.esta_processando || estadoRemoto.estado === "processing" || fila > 0));
 
   if (gravandoMac) {
     if (!estavaAtivoNoDaemon) {
@@ -310,16 +313,18 @@ function aplicarEstadoTempoRealDaemon(estadoRemoto) {
     modoVisualCanvas = "listening";
     botaoMicrofonePrincipal?.classList.add("recording");
     botaoMicrofonePrincipal?.classList.remove("processing");
-    atualizarRotuloEstadoGravacao("Gravando pelo atalho do macOS...", "ouvindo");
-    atualizarPilulaConexao("Gravando...", "gravando");
+    const sufixoFila = fila > 0 ? ` (${fila} na fila)` : "";
+    atualizarRotuloEstadoGravacao(`Gravando pelo atalho do macOS${sufixoFila}...`, "ouvindo");
+    atualizarPilulaConexao(fila > 0 ? `Gravando (${fila} fila)` : "Gravando...", "gravando");
   } else if (processandoMac) {
     estavaAtivoNoDaemon = true;
     pararCronometroVisual(false);
     modoVisualCanvas = "processing";
     botaoMicrofonePrincipal?.classList.remove("recording");
     botaoMicrofonePrincipal?.classList.add("processing");
-    atualizarRotuloEstadoGravacao("Transcrevendo áudio...", "processando");
-    atualizarPilulaConexao("Transcrevendo...", "online");
+    const rotuloProc = fila > 1 ? `Transcrevendo fila (${fila})...` : "Transcrevendo áudio...";
+    atualizarRotuloEstadoGravacao(rotuloProc, "processando");
+    atualizarPilulaConexao(fila > 1 ? `Fila (${fila})` : "Transcrevendo...", "online");
   } else {
     if (estavaAtivoNoDaemon) {
       estavaAtivoNoDaemon = false;
@@ -1063,53 +1068,114 @@ function iniciarMotorOndasBrancas() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, largura, altura);
 
-    let nivelAlvo = 0.06;
+    let nivelAlvo = 0;
+    const bandasAlvo = new Array(13).fill(0);
+
     if (estadoPainel.gravandoNoNavegador && analisadorAudio && bufferDominioTempo) {
-      analisadorAudio.getByteTimeDomainData(bufferDominioTempo);
+      analisadorAudio.getByteFrequencyData(bufferDominioTempo);
       let soma = 0;
-      for (let i = 0; i < bufferDominioTempo.length; i += 1) {
-        const v = (bufferDominioTempo[i] - 128) / 128;
-        soma += v * v;
+      const passo = Math.max(1, Math.floor((bufferDominioTempo.length * 0.55) / 13));
+      for (let b = 0; b < 13; b += 1) {
+        let acc = 0;
+        for (let k = 0; k < passo; k += 1) {
+          acc += bufferDominioTempo[Math.min(bufferDominioTempo.length - 1, b * passo + k)] || 0;
+        }
+        const val = Math.min(1, Math.max(0, (acc / passo - 22) / 170));
+        bandasAlvo[b] = val;
+        soma += val;
       }
-      nivelAlvo = Math.min(1, Math.sqrt(soma / bufferDominioTempo.length) * 4.5);
+      nivelAlvo = Math.min(1, (soma / 13) * 1.45);
     } else if (modoVisualCanvas === "listening") {
-      nivelAlvo = Math.max(0.22, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.4);
-    } else if (modoVisualCanvas === "processing") {
-      nivelAlvo = 0.42;
+      nivelAlvo = Math.min(1, Math.max(0, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.55));
+      const remotas = estadoPainel.estadoDaemon.bandas_voz;
+      if (Array.isArray(remotas) && remotas.length > 0) {
+        for (let b = 0; b < 13; b += 1) {
+          bandasAlvo[b] = Math.min(1, Math.max(0, Number(remotas[Math.min(b, remotas.length - 1)] || 0)));
+        }
+      } else {
+        for (let b = 0; b < 13; b += 1) {
+          bandasAlvo[b] = Math.max(0, nivelAlvo * (1 - b * 0.055));
+        }
+      }
     }
 
-    const fator = nivelAlvo > nivelVisualSuavizado ? 0.34 : 0.14;
-    nivelVisualSuavizado += (nivelAlvo - nivelVisualSuavizado) * fator;
+    const fatorNivel = nivelAlvo > nivelVisualSuavizado ? 0.45 : 0.18;
+    nivelVisualSuavizado += (nivelAlvo - nivelVisualSuavizado) * fatorNivel;
+    if (nivelVisualSuavizado < 0.004) nivelVisualSuavizado = 0;
 
-    const totalBarras = 17;
-    const larguraBarra = 4.5;
-    const espacamento = 8;
-    const larguraTotal = totalBarras * larguraBarra + (totalBarras - 1) * espacamento;
-    const inicioX = (largura - larguraTotal) / 2;
+    const aberturaAlvo = modoVisualCanvas === "listening" ? Math.min(1, nivelVisualSuavizado * 1.4) : 0;
+    const fatorSanfona = aberturaAlvo > aberturaSanfonaCanvas ? 0.34 : 0.11;
+    aberturaSanfonaCanvas += (aberturaAlvo - aberturaSanfonaCanvas) * fatorSanfona;
+    if (aberturaSanfonaCanvas < 0.004) aberturaSanfonaCanvas = 0;
+
+    for (let b = 0; b < 13; b += 1) {
+      const f = bandasAlvo[b] > bandasSuavizadasCanvas[b] ? 0.52 : 0.20;
+      bandasSuavizadasCanvas[b] += (bandasAlvo[b] - bandasSuavizadasCanvas[b]) * f;
+      if (bandasSuavizadasCanvas[b] < 0.004) bandasSuavizadasCanvas[b] = 0;
+    }
+
     const centroY = altura / 2;
 
+    if (modoVisualCanvas === "processing") {
+      const totalProc = 7;
+      const lar = 5;
+      const esp = 9;
+      const inicioX = (largura - (totalProc * lar + (totalProc - 1) * esp)) / 2;
+      for (let i = 0; i < totalProc; i += 1) {
+        const dist = Math.abs(i - 3) / 3;
+        const env = Math.max(0.3, 1 - dist * 0.65);
+        const pulso = 0.5 + 0.5 * Math.sin(tempo * 4.5 - i * 0.65);
+        const alt = 10 + 42 * pulso * env;
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.5 + 0.45 * pulso).toFixed(3)})`;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+        else ctx.rect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt);
+        ctx.fill();
+      }
+      requestAnimationFrame(desenhar);
+      return;
+    }
+
+    const totalBarras = 25;
+    const meio = 12;
+    const larguraBarra = 5;
+    const espacamento = modoVisualCanvas === "listening" ? 5 + 7 * aberturaSanfonaCanvas : 6;
+    const larguraTotal = totalBarras * larguraBarra + (totalBarras - 1) * espacamento;
+    const inicioX = (largura - larguraTotal) / 2;
+    const raioAtivo = modoVisualCanvas === "listening" ? 0.17 + 0.83 * aberturaSanfonaCanvas : 0.22;
+
     for (let i = 0; i < totalBarras; i += 1) {
-      const dist = Math.abs(i - (totalBarras - 1) / 2) / ((totalBarras - 1) / 2);
-      const envelope = Math.max(0.18, 1 - Math.pow(dist, 1.35) * 0.78);
+      const distIdx = Math.abs(i - meio);
+      const distNorm = distIdx / meio;
+      const pesoLateral = distNorm <= raioAtivo ? 1 : Math.max(0, 1 - (distNorm - raioAtivo) / 0.14);
+      if (pesoLateral <= 0.01) continue;
+
       let alt = 8;
+      let opacidade = 0.3;
 
       if (modoVisualCanvas === "listening") {
-        const onda = 0.5 + 0.5 * Math.sin(tempo * 7.8 - i * 0.62);
-        const altMax = altura * 0.88;
-        alt = 10 + altMax * (0.2 + 0.8 * nivelVisualSuavizado) * (0.45 + 0.55 * onda) * envelope;
-      } else if (modoVisualCanvas === "processing") {
-        const onda = 0.5 + 0.5 * Math.sin(tempo * 5.2 - i * 0.52);
-        alt = 10 + altura * 0.55 * (0.35 + 0.65 * onda) * envelope;
+        const bReal = bandasSuavizadasCanvas[distIdx] || 0;
+        const bViz = bandasSuavizadasCanvas[Math.max(0, distIdx - 1)] || bReal;
+        const energia = Math.min(1, 0.68 * bReal + 0.2 * bViz + 0.12 * nivelVisualSuavizado);
+        const envelope = Math.max(0.24, 1 - Math.pow(distNorm, 1.25) * 0.62);
+        if (nivelVisualSuavizado < 0.02) {
+          const resp = 1 + 0.08 * Math.sin(tempo * 2.1 - distIdx * 0.5);
+          alt = (9 + 5 * Math.max(0, 1 - distNorm * 3) * resp) * pesoLateral;
+          opacidade = (0.38 + 0.34 * Math.max(0, 1 - distNorm * 3.2)) * pesoLateral;
+        } else {
+          alt = (10 + altura * 0.8 * Math.pow(energia, 0.82) * envelope) * pesoLateral;
+          opacidade = (0.38 + 0.62 * Math.max(energia, distIdx <= 1 ? 0.45 : 0)) * pesoLateral;
+        }
       } else {
-        const respiracao = 0.5 + 0.5 * Math.sin(tempo * 1.8 - i * 0.45);
-        alt = 8 + 18 * respiracao * envelope;
+        const resp = 0.5 + 0.5 * Math.sin(tempo * 1.9 - distIdx * 0.45);
+        alt = (6 + 10 * resp * Math.max(0, 1 - distNorm * 2.8)) * pesoLateral;
+        opacidade = (0.22 + 0.28 * Math.max(0, 1 - distNorm * 2.8)) * pesoLateral;
       }
 
+      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, opacidade).toFixed(3)})`;
+      ctx.beginPath();
       const x = inicioX + i * (larguraBarra + espacamento);
       const y = centroY - alt / 2;
-      const opacidade = modoVisualCanvas === "idle" ? 0.28 + 0.32 * envelope : 0.82 + 0.18 * envelope;
-      ctx.fillStyle = `rgba(255, 255, 255, ${opacidade.toFixed(3)})`;
-      ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x, y, larguraBarra, alt, larguraBarra / 2);
       else ctx.rect(x, y, larguraBarra, alt);
       ctx.fill();

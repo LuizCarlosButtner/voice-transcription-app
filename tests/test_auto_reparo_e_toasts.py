@@ -31,18 +31,19 @@ def _renderizar_offscreen(visao, largura: int, altura: int) -> NSBitmapImageRep:
 
 
 def test_overlay_ondas_brancas_puras_gemini_sem_borda_e_toast_nativo():
-    """Valida que o overlay renderiza barras brancas puras (#FFFFFF), bordas transparentes e toast."""
+    """Valida que o overlay renderiza barras brancas puras (#FFFFFF) em 440x220, bordas transparentes e toast."""
     import floating_overlay
 
     visao = floating_overlay.VisaoOverlayBrilhoDifuso.alloc().initWithFrame_(
-        NSMakeRect(0.0, 0.0, 220.0, 220.0)
+        NSMakeRect(0.0, 0.0, 440.0, 220.0)
     )
     visao.definir_modo_visual("listening")
+    bandas_altas = [0.9] * 13
     for _ in range(5):
-        assert visao.atualizar_animacao(0.9) is True
+        assert visao.atualizar_animacao(0.9, bandas_altas) is True
 
-    bitmap = _renderizar_offscreen(visao, 220, 220)
-    cor_centro = bitmap.colorAtX_y_(110, 110)
+    bitmap = _renderizar_offscreen(visao, 440, 220)
+    cor_centro = bitmap.colorAtX_y_(220, 110)
     assert cor_centro is not None
     assert float(cor_centro.alphaComponent()) > 0.7
     # Deve ser branco puro (R, G e B elevados e equilibrados, sem vermelho dominante)
@@ -51,7 +52,7 @@ def test_overlay_ondas_brancas_puras_gemini_sem_borda_e_toast_nativo():
     assert float(cor_centro.blueComponent()) > 0.85
 
     # Bordas rigorosamente transparentes (efeito PNG sem caixa)
-    for px, py in ((0, 110), (219, 110), (110, 0), (110, 219)):
+    for px, py in ((0, 110), (439, 110), (220, 0), (220, 219)):
         assert float(bitmap.colorAtX_y_(px, py).alphaComponent()) == 0.0
 
     # Toast nativo no canto superior direito

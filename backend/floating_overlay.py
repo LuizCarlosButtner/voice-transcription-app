@@ -30,8 +30,9 @@ from PyObjCTools import AppHelper
 
 from recorder import gravador
 
-LARGURA_PADRAO_OVERLAY = 220.0
+LARGURA_PADRAO_OVERLAY = 440.0
 ALTURA_PADRAO_OVERLAY = 220.0
+NUMERO_BANDAS_VOZ = 13
 TAMANHO_PONTO_TOPO = 22.0
 TAMANHO_BOLHA_RECUPERACAO = 52.0
 DURACAO_PADRAO_BOLHA_SEGUNDOS = 40.0
@@ -181,6 +182,9 @@ class VisaoOverlayBrilhoDifuso(NSView):
         self._modo_anterior_ativo = "listening"
         self._nivel_suavizado = 0.0
         self._nivel_congelado = 0.0
+        self._bandas_suavizadas: list[float] = [0.0] * NUMERO_BANDAS_VOZ
+        self._bandas_congeladas: list[float] = [0.0] * NUMERO_BANDAS_VOZ
+        self._abertura_sanfona: float = 0.0
         self._instante_referencia = time.monotonic()
         self._instante_inicio_esvaimento = 0.0
         return self
@@ -202,10 +206,13 @@ class VisaoOverlayBrilhoDifuso(NSView):
                 self._modo_visual = "esvaindo"
                 self._instante_inicio_esvaimento = agora
                 self._nivel_congelado = self._nivel_suavizado
+                self._bandas_congeladas = list(self._bandas_suavizadas)
                 self.setNeedsDisplay_(True)
             elif self._modo_visual != "esvaindo":
                 self._modo_visual = "idle"
                 self._nivel_suavizado = 0.0
+                self._bandas_suavizadas = [0.0] * NUMERO_BANDAS_VOZ
+                self._abertura_sanfona = 0.0
                 self.setNeedsDisplay_(True)
 
     def forcar_ocultacao_imediata(self) -> None:
@@ -213,17 +220,25 @@ class VisaoOverlayBrilhoDifuso(NSView):
         self._modo_visual = "idle"
         self._nivel_suavizado = 0.0
         self._nivel_congelado = 0.0
+        self._bandas_suavizadas = [0.0] * NUMERO_BANDAS_VOZ
+        self._bandas_congeladas = [0.0] * NUMERO_BANDAS_VOZ
+        self._abertura_sanfona = 0.0
         self.setNeedsDisplay_(True)
 
-    def atualizar_animacao(self, nivel_bruto: float) -> bool:
+    def atualizar_animacao(
+        self,
+        nivel_bruto: float,
+        bandas_brutas: Optional[list[float]] = None,
+    ) -> bool:
         """
-        Avança o envelope acústico e verifica se a visão ainda precisa permanecer visível.
+        Avança o envelope acústico real, as 13 bandas FFT e a abertura sanfona lateral.
         Retorna True enquanto houver conteúdo luminoso ativo na tela.
         """
         agora = time.monotonic()
 
         if self._modo_visual == "idle":
             self._nivel_suavizado = 0.0
+            self._abertura_sanfona = 0.0
             return False
 
         if self._modo_visual == "esvaindo":
@@ -231,15 +246,44 @@ class VisaoOverlayBrilhoDifuso(NSView):
             if decorrido >= DURACAO_DISSOLUCAO_SEGUNDOS:
                 self._modo_visual = "idle"
                 self._nivel_suavizado = 0.0
+                self._bandas_suavizadas = [0.0] * NUMERO_BANDAS_VOZ
+                self._abertura_sanfona = 0.0
                 self.setNeedsDisplay_(True)
                 return False
             self.setNeedsDisplay_(True)
             return True
 
         alvo_nivel = _normalizar_nivel_voz(nivel_bruto) if self._modo_visual == "listening" else 0.0
-        fator_interpolacao = 0.38 if alvo_nivel > self._nivel_suavizado else 0.14
+        fator_interpolacao = 0.50 if alvo_nivel > self._nivel_suavizado else 0.18
         self._nivel_suavizado += (alvo_nivel - self._nivel_suavizado) * fator_interpolacao
-        self._nivel_suavizado = _limitar_intervalo(self._nivel_suavizado, 0.0, 1.0)
+        self._nivel_suavizado = 0.0 if self._nivel_suavizado < 0.003 else _limitar_intervalo(self._nivel_suavizado, 0.0, 1.0)
+
+        # Efeito sanfona: abre rapidamente quando a voz sobe e retrai com suavidade no silêncio
+        alvo_abertura = min(1.0, self._nivel_suavizado * 1.35) if self._modo_visual == "listening" else 0.0
+        fator_sanfona = 0.36 if alvo_abertura > self._abertura_sanfona else 0.11
+        self._abertura_sanfona += (alvo_abertura - self._abertura_sanfona) * fator_sanfona
+        self._abertura_sanfona = 0.0 if self._abertura_sanfona < 0.004 else _limitar_intervalo(self._abertura_sanfona, 0.0, 1.0)
+
+        # Atualiza as 13 bandas reais (do grave/centro para agudos/laterais)
+        if self._modo_visual == "listening":
+            if bandas_brutas and len(bandas_brutas) > 0:
+                alvos = [
+                    _limitar_intervalo(float(bandas_brutas[min(idx, len(bandas_brutas) - 1)] or 0.0), 0.0, 1.0)
+                    for idx in range(NUMERO_BANDAS_VOZ)
+                ]
+            else:
+                alvos = [
+                    _limitar_intervalo(alvo_nivel * max(0.25, 1.0 - (idx / float(NUMERO_BANDAS_VOZ)) * 0.68), 0.0, 1.0)
+                    for idx in range(NUMERO_BANDAS_VOZ)
+                ]
+
+            for idx in range(NUMERO_BANDAS_VOZ):
+                atual = self._bandas_suavizadas[idx]
+                alvo_b = alvos[idx]
+                fator_b = 0.58 if alvo_b > atual else 0.20
+                novo_b = atual + (alvo_b - atual) * fator_b
+                self._bandas_suavizadas[idx] = 0.0 if novo_b < 0.004 else _limitar_intervalo(novo_b, 0.0, 1.0)
+
         self.setNeedsDisplay_(True)
         return True
 
@@ -438,19 +482,13 @@ class VisaoOverlayBrilhoDifuso(NSView):
         fator_escala: float = 1.0,
     ) -> None:
         """
-        Renderiza 13 barras verticais em branco puro (#FFFFFF) estilo Gemini Live,
-        sem cápsula, sem fundo e sem borda, atingindo ~82px de altura (~1 dedo) no centro.
+        Renderiza 25 barras verticais em branco puro (#FFFFFF) com largura dobrada (440px),
+        sem cápsula/fundo/borda e com efeito sanfona 100% reativo à voz real:
+        - Silêncio: apenas o miolo central calmo indicando que o microfone está pronto.
+        - Fala baixa: abre suavemente para os lados acompanhando as frequências reais.
+        - Fala forte: expande até as laterais (~335px) e atinge até ~86px de altura no centro.
         """
-        total_barras = 13
-        largura_barra = 4.4 * fator_escala
-        espacamento = 6.2 * fator_escala
-        largura_total = (total_barras * largura_barra) + ((total_barras - 1) * espacamento)
-        inicio_x = centro_x - (largura_total * 0.5)
-        altura_max = 82.0 * fator_escala
-        altura_min = 12.0 * fator_escala
-
         Quartz.CGContextSaveGState(contexto_cg)
-        # Sombra difusa suave apenas atrás das barras para legibilidade em telas brancas
         cor_sombra = Quartz.CGColorCreate(
             self._espaco_cor,
             (0.0, 0.0, 0.0, 0.36 * opacidade_escala),
@@ -462,33 +500,77 @@ class VisaoOverlayBrilhoDifuso(NSView):
             cor_sombra,
         )
 
+        if modo == "processing":
+            # Processamento (sem gravação ativa): 7 barras centrais pulsando discretamente
+            total_proc = 7
+            largura_p = 4.6 * fator_escala
+            espaco_p = 7.2 * fator_escala
+            largura_total_p = (total_proc * largura_p) + ((total_proc - 1) * espaco_p)
+            inicio_x_p = centro_x - (largura_total_p * 0.5)
+            for idx in range(total_proc):
+                dist_norm = abs(idx - 3) / 3.0
+                envelope = max(0.32, 1.0 - (dist_norm ** 1.3) * 0.65)
+                pulso = 0.5 + 0.5 * math.sin(tempo_decorrido * 4.4 - idx * 0.65)
+                alt = (12.0 + 34.0 * pulso * envelope) * fator_escala
+                bx = inicio_x_p + idx * (largura_p + espaco_p)
+                by = centro_y - (alt * 0.5)
+                alfa = (0.50 + 0.45 * pulso) * opacidade_escala
+                Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, alfa)
+                self._adicionar_retangulo_arredondado(
+                    contexto_cg, bx, by, largura_p, alt, largura_p * 0.5
+                )
+                Quartz.CGContextFillPath(contexto_cg)
+            Quartz.CGContextRestoreGState(contexto_cg)
+            return
+
+        total_barras = 25
+        indice_central = 12
+        abertura = self._abertura_sanfona if modo == "listening" else min(1.0, nivel_voz * 1.35)
+        bandas = self._bandas_suavizadas if modo == "listening" else self._bandas_congeladas
+
+        largura_barra = 4.6 * fator_escala
+        # Espaçamento elástico sanfona: recolhe no silêncio e abre lateralmente com a voz
+        espacamento = (4.6 + (4.4 * abertura)) * fator_escala
+        largura_total = (total_barras * largura_barra) + ((total_barras - 1) * espacamento)
+        inicio_x = centro_x - (largura_total * 0.5)
+
+        raio_ativo = 0.17 + (0.83 * abertura)
+        em_silencio = nivel_voz < 0.02
+
         for idx in range(total_barras):
-            distancia_centro = abs(idx - (total_barras - 1) * 0.5) / ((total_barras - 1) * 0.5)
-            envelope_arco = max(0.22, 1.0 - (distancia_centro ** 1.35) * 0.72)
+            dist_idx = abs(idx - indice_central)
+            dist_norm = dist_idx / float(indice_central)
 
-            if modo == "listening":
-                onda_a = 0.5 + 0.5 * math.sin(tempo_decorrido * 8.2 - idx * 0.68)
-                onda_b = 0.5 + 0.5 * math.cos(tempo_decorrido * 4.6 + idx * 0.88)
-                pulso_base = 0.24 + (0.76 * nivel_voz)
-                energia = _limitar_intervalo(
-                    pulso_base * (0.48 + 0.32 * onda_a + 0.20 * onda_b) * envelope_arco,
-                    0.08,
-                    1.0,
-                )
+            if dist_norm <= raio_ativo:
+                peso_lateral = 1.0
             else:
-                # Onda contínua elegante em branco puro durante transcrição
-                onda_proc = 0.5 + 0.5 * math.sin(tempo_decorrido * 5.8 - idx * 0.58)
-                energia = _limitar_intervalo(
-                    (0.22 + 0.64 * onda_proc) * envelope_arco,
-                    0.10,
-                    0.92,
-                )
+                peso_lateral = max(0.0, 1.0 - ((dist_norm - raio_ativo) / 0.14))
 
-            alt = altura_min + (altura_max - altura_min) * energia
+            if peso_lateral <= 0.01:
+                continue
+
+            banda_real = bandas[dist_idx] if dist_idx < len(bandas) else 0.0
+            banda_vizinha = bandas[max(0, dist_idx - 1)] if dist_idx > 0 else banda_real
+            energia_voz = _limitar_intervalo(
+                (0.68 * banda_real) + (0.20 * banda_vizinha) + (0.12 * nivel_voz),
+                0.0,
+                1.0,
+            )
+            envelope = max(0.24, 1.0 - (dist_norm ** 1.25) * 0.62)
+
+            if em_silencio and modo == "listening":
+                # Microfone aberto em silêncio: apenas o miolo discreto e calmo (sem animação rodando)
+                respiracao = 1.0 + 0.08 * math.sin(tempo_decorrido * 2.1 - dist_idx * 0.5)
+                alt = (10.0 + (4.0 * max(0.0, 1.0 - dist_norm * 3.0)) * respiracao) * peso_lateral * fator_escala
+                alfa_barra = (0.42 + 0.36 * max(0.0, 1.0 - dist_norm * 3.2)) * peso_lateral * opacidade_escala
+            else:
+                alt = (10.0 + 76.0 * (energia_voz ** 0.82) * envelope) * peso_lateral * fator_escala
+                alfa_base = 0.38 + 0.62 * max(energia_voz, 0.48 if dist_idx <= 1 else 0.0)
+                alfa_barra = alfa_base * peso_lateral * opacidade_escala
+
             bx = inicio_x + idx * (largura_barra + espacamento)
             by = centro_y - (alt * 0.5)
-            alfa_barra = (0.78 + 0.22 * energia) * opacidade_escala
-            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, alfa_barra)
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, _limitar_intervalo(alfa_barra, 0.0, 1.0))
             self._adicionar_retangulo_arredondado(
                 contexto_cg, bx, by, largura_barra, alt, largura_barra * 0.5
             )
@@ -1406,16 +1488,22 @@ class OverlayFlutuanteNativo:
                 break
 
             nivel_capturado = float(getattr(gravador, "nivel_atual", 0.0) or 0.0)
+            bandas_capturadas = (
+                gravador.obter_bandas_voz()
+                if hasattr(gravador, "obter_bandas_voz")
+                else None
+            )
             self._contador_ticks += 1
             reafirmar_frente = (self._contador_ticks % 25) == 0
 
             def _atualizar_quadro_interface(
                 nivel_local: float = nivel_capturado,
+                bandas_local: Optional[list[float]] = bandas_capturadas,
                 reafirmar: bool = reafirmar_frente,
             ) -> None:
                 if self._visao is None or self._painel is None:
                     return
-                continua_ativo = self._visao.atualizar_animacao(nivel_local)
+                continua_ativo = self._visao.atualizar_animacao(nivel_local, bandas_local)
                 if self._visao_topo is not None:
                     self._visao_topo.setNeedsDisplay_(True)
 

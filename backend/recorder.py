@@ -16,6 +16,7 @@ TAXA_AMOSTRAGEM_PADRAO = 16000
 CANAIS_PADRAO = 1
 TIPO_AMOSTRA = "int16"
 LIMIAR_FALA_SILENCIO = 400
+NUMERO_BANDAS_VOZ = 13
 
 _DIRETORIO_AUDIOS_INICIAL = DIRETORIO_AUDIOS
 
@@ -295,14 +296,18 @@ class GravadorAudio:
         self._indice_quadro_fatia: int = 0
         self._indice_fatia: int = 0
         self._arquivos_fatias: list[Path] = []
+        self._arquivos_fatias_por_sessao: dict[str, list[Path]] = {}
         self._thread_supervisora: Optional[threading.Thread] = None
         self._evento_parar_supervisor = threading.Event()
         self._fila_escrita_fatias: queue.Queue = queue.Queue()
         self._thread_escrita_fatias: Optional[threading.Thread] = None
 
-        # Envelope suave de nível acústico e detecção de silêncio
+        # Envelope suave de nível acústico, piso de ruído adaptativo e bandas FFT reais
         self._ultimo_instante_fala: float = 0.0
         self.nivel_atual: float = 0.0
+        self.bandas_voz: list[float] = [0.0] * NUMERO_BANDAS_VOZ
+        self._piso_ruido: float = 140.0
+        self._bordas_bandas_cache: dict[tuple[int, int], list[tuple[int, int]]] = {}
         self.ao_parar_automatico: Optional[Callable[[], None]] = None
         self.ao_salvar_fatia: Optional[Callable[[str, list[Path]], None]] = None
 
@@ -313,6 +318,33 @@ class GravadorAudio:
     @property
     def arquivos_fatias(self) -> list[Path]:
         return list(self._arquivos_fatias)
+
+    def obter_bandas_voz(self) -> list[float]:
+        """Retorna cópia thread-safe das 13 bandas espectrais reais captadas do microfone."""
+        with self._trava:
+            return list(self.bandas_voz)
+
+    def _obter_bordas_bandas_fft(self, tamanho_fft: int, taxa_amostragem: int) -> list[tuple[int, int]]:
+        """Calcula e memoriza os índices das 13 bandas logarítmicas de voz (85 Hz a 4200 Hz)."""
+        chave = (tamanho_fft, taxa_amostragem)
+        if chave in self._bordas_bandas_cache:
+            return self._bordas_bandas_cache[chave]
+
+        frequencias = np.fft.rfftfreq(tamanho_fft, d=1.0 / float(max(8000, taxa_amostragem)))
+        limites_hz = np.geomspace(85.0, min(4200.0, float(taxa_amostragem) * 0.45), num=NUMERO_BANDAS_VOZ + 1)
+        faixas: list[tuple[int, int]] = []
+        for idx in range(NUMERO_BANDAS_VOZ):
+            f_ini = float(limites_hz[idx])
+            f_fim = float(limites_hz[idx + 1])
+            indices = np.where((frequencias >= f_ini) & (frequencias < f_fim))[0]
+            if len(indices) == 0:
+                mais_proximo = int(np.argmin(np.abs(frequencias - (f_ini + f_fim) * 0.5)))
+                faixas.append((mais_proximo, mais_proximo + 1))
+            else:
+                faixas.append((int(indices[0]), int(indices[-1]) + 1))
+
+        self._bordas_bandas_cache[chave] = faixas
+        return faixas
 
     @property
     def duracao_silencio(self) -> float:
@@ -581,15 +613,62 @@ class GravadorAudio:
             self._quadros.append(dados_entrada.copy())
             self._amostras_totais += int(len(dados_entrada))
             try:
-                pico = float(np.max(np.abs(dados_entrada)))
-                nivel_bruto = min(1.0, max(0.0, (pico - 120.0) / 3200.0))
+                sinal = dados_entrada.reshape(-1).astype(np.float64)
+                if len(sinal) == 0:
+                    return
 
-                # Envelope com ataque rápido e decaimento exponencial suave
+                pico = float(np.max(np.abs(sinal)))
+                rms = float(np.sqrt(np.mean(sinal * sinal)))
+
+                # Atualiza o piso de ruído ambiente suavemente durante pausas/silêncio
+                if rms < self._piso_ruido * 1.45:
+                    novo_piso = (self._piso_ruido * 0.94) + (rms * 0.06)
+                    self._piso_ruido = max(60.0, min(500.0, novo_piso))
+
+                excesso_rms = max(0.0, rms - (self._piso_ruido * 1.15))
+                excesso_pico = max(0.0, pico - (self._piso_ruido * 2.1))
+                nivel_bruto = min(1.0, max(excesso_rms / 1900.0, excesso_pico / 4800.0))
+
+                # Envelope com ataque rápido e decaimento natural (zera no silêncio real)
                 if nivel_bruto > self.nivel_atual:
-                    self.nivel_atual = (self.nivel_atual * 0.22) + (nivel_bruto * 0.78)
+                    self.nivel_atual = (self.nivel_atual * 0.32) + (nivel_bruto * 0.68)
                 else:
-                    novo_nivel = (self.nivel_atual * 0.80) + (nivel_bruto * 0.20)
-                    self.nivel_atual = 0.0 if novo_nivel < 0.002 else novo_nivel
+                    novo_nivel = (self.nivel_atual * 0.78) + (nivel_bruto * 0.22)
+                    self.nivel_atual = 0.0 if novo_nivel < 0.004 else novo_nivel
+
+                # Extração real do espectro de voz em 13 bandas logarítmicas (FFT)
+                if nivel_bruto <= 0.01:
+                    self.bandas_voz = [
+                        0.0 if (valor * 0.65) < 0.008 else (valor * 0.65)
+                        for valor in self.bandas_voz
+                    ]
+                elif len(sinal) >= 64:
+                    tamanho_fft = len(sinal)
+                    janela = np.hanning(tamanho_fft)
+                    espectro = np.abs(np.fft.rfft(sinal * janela))
+                    faixas = self._obter_bordas_bandas_fft(
+                        tamanho_fft, int(self._taxa_captura_ativa or self.taxa_amostragem)
+                    )
+                    divisor = max(1.0, float(tamanho_fft) * 260.0)
+                    novas_bandas: list[float] = []
+                    for idx, (ini, fim) in enumerate(faixas):
+                        segmento = espectro[ini:fim]
+                        mag = float(np.sqrt(np.mean(segmento * segmento))) if len(segmento) > 0 else 0.0
+                        # Normalização perceptual destacando voz humana
+                        alvo = min(1.0, (mag / divisor) ** 0.72)
+                        # Garante piso vinculado à energia real para não deixar bandas mortas em falas limpas
+                        if idx == 0:
+                            alvo = max(alvo, nivel_bruto * 0.65)
+                        atual = self.bandas_voz[idx]
+                        suavizado = (atual * 0.38 + alvo * 0.62) if alvo > atual else (atual * 0.76 + alvo * 0.24)
+                        novas_bandas.append(0.0 if suavizado < 0.008 else min(1.0, suavizado))
+                    self.bandas_voz = novas_bandas
+                else:
+                    # Fallback para blocos curtos (<64 amostras): distribui energia real nas bandas centrais
+                    self.bandas_voz = [
+                        max(0.0, min(1.0, nivel_bruto * max(0.25, 1.0 - idx * 0.06)))
+                        for idx in range(NUMERO_BANDAS_VOZ)
+                    ]
 
                 if pico >= LIMIAR_FALA_SILENCIO:
                     self._ultimo_instante_fala = time.time()
@@ -653,8 +732,11 @@ class GravadorAudio:
                         fatia_final, destino_fatia, self.taxa_amostragem
                     )
                     with self._trava:
-                        self._arquivos_fatias.append(caminho_salvo)
-                        fatias_snapshot = list(self._arquivos_fatias)
+                        lista_sessao = self._arquivos_fatias_por_sessao.setdefault(id_sessao, [])
+                        lista_sessao.append(caminho_salvo)
+                        if id_sessao == self._id_sessao:
+                            self._arquivos_fatias.append(caminho_salvo)
+                        fatias_snapshot = list(lista_sessao)
                     retorno_fatia = self.ao_salvar_fatia
                     if retorno_fatia is not None:
                         try:
@@ -788,8 +870,11 @@ class GravadorAudio:
             self._indice_quadro_fatia = 0
             self._indice_fatia = 0
             self._arquivos_fatias = []
+            self._arquivos_fatias_por_sessao.setdefault(self._id_sessao, [])
             self._ultimo_instante_fala = time.time()
             self.nivel_atual = 0.0
+            self.bandas_voz = [0.0] * NUMERO_BANDAS_VOZ
+            self._piso_ruido = 140.0
             self._evento_parar_supervisor.clear()
 
             try:
@@ -860,6 +945,7 @@ class GravadorAudio:
 
             self._esta_gravando = False
             self.nivel_atual = 0.0
+            self.bandas_voz = [0.0] * NUMERO_BANDAS_VOZ
             duracao_ms = int((time.time() - self._instante_inicio) * 1000)
             taxa_captura = self._taxa_captura_ativa or self.taxa_amostragem
             id_sessao = self._id_sessao or f"rec_{int(time.time() * 1000)}"
@@ -907,7 +993,9 @@ class GravadorAudio:
                     destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
                     caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
                     with self._trava:
-                        self._arquivos_fatias.append(caminho_residual)
+                        self._arquivos_fatias_por_sessao.setdefault(id_sessao, []).append(caminho_residual)
+                        if id_sessao == self._id_sessao:
+                            self._arquivos_fatias.append(caminho_residual)
                 except Exception as erro:
                     print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
         elif (
@@ -931,7 +1019,9 @@ class GravadorAudio:
                         destino_t = _obter_diretorio_audios() / f"{id_sessao}_chunk_{idx_local}.ogg"
                         salvo_t = salvar_arquivo_audio(final_t, destino_t, self.taxa_amostragem)
                         with self._trava:
-                            self._arquivos_fatias.append(salvo_t)
+                            self._arquivos_fatias_por_sessao.setdefault(id_sessao, []).append(salvo_t)
+                            if id_sessao == self._id_sessao:
+                                self._arquivos_fatias.append(salvo_t)
                         idx_local += 1
                     except Exception as erro:
                         print(f"[GRAVADOR] Aviso ao gerar fatia consolidada: {erro}")
@@ -940,7 +1030,11 @@ class GravadorAudio:
                 cursor_logico = fim_logico
 
         with self._trava:
-            fatias_gravadas = list(self._arquivos_fatias)
+            fatias_gravadas = list(
+                self._arquivos_fatias_por_sessao.pop(id_sessao, self._arquivos_fatias)
+            )
+            if id_sessao == self._id_sessao:
+                self._arquivos_fatias = []
 
         dados_brutos = np.concatenate(quadros_capturados, axis=0)
         dados_audio = _reamostrar_audio(dados_brutos, taxa_captura, self.taxa_amostragem)
@@ -1007,6 +1101,7 @@ class GravadorAudio:
 
             self._esta_gravando = False
             self.nivel_atual = 0.0
+            self.bandas_voz = [0.0] * NUMERO_BANDAS_VOZ
             duracao_ms = int((time.time() - self._instante_inicio) * 1000)
             taxa_captura = self._taxa_captura_ativa or self.taxa_amostragem
             id_sessao = self._id_sessao or f"cancelado_{int(time.time() * 1000)}"
@@ -1058,12 +1153,18 @@ class GravadorAudio:
                 destino_residual = _obter_diretorio_audios() / f"{id_sessao}_chunk_{indice_fatia_residual}.ogg"
                 caminho_residual = salvar_arquivo_audio(residual_final, destino_residual, self.taxa_amostragem)
                 with self._trava:
-                    self._arquivos_fatias.append(caminho_residual)
+                    self._arquivos_fatias_por_sessao.setdefault(id_sessao, []).append(caminho_residual)
+                    if id_sessao == self._id_sessao:
+                        self._arquivos_fatias.append(caminho_residual)
             except Exception as erro:
                 print(f"[GRAVADOR] Aviso ao salvar fatia final residual: {erro}")
 
         with self._trava:
-            fatias_gravadas = list(self._arquivos_fatias)
+            fatias_gravadas = list(
+                self._arquivos_fatias_por_sessao.pop(id_sessao, self._arquivos_fatias)
+            )
+            if id_sessao == self._id_sessao:
+                self._arquivos_fatias = []
 
         dados_brutos = np.concatenate(quadros_capturados, axis=0)
         dados_audio = _reamostrar_audio(dados_brutos, taxa_captura, self.taxa_amostragem)

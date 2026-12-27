@@ -846,7 +846,10 @@ class AplicativoBandejaVoz(rumps.App):
             if self._evento_parar_animacao.is_set():
                 break
 
-            estado = self._status_atual
+            if self.servico_ref is not None and bool(getattr(self.servico_ref, "esta_gravando", False)):
+                estado = "listening"
+            else:
+                estado = self._status_atual
             if estado == "listening":
                 ponto_aceso = not ponto_aceso
                 texto_animado = "🔴 REC" if ponto_aceso else "⚫ REC"
@@ -867,6 +870,9 @@ class AplicativoBandejaVoz(rumps.App):
         Recebe transições de estado do `ServicoVoz` (de qualquer thread) e sincroniza
         com segurança a barra de menus e o brilho flutuante nativo.
         """
+        if self.servico_ref is not None and bool(getattr(self.servico_ref, "esta_gravando", False)) and status != "listening":
+            return
+
         self._status_atual = status
         mensagem_detalhe = detalhe or ROTULOS_STATUS_PADRAO.get(status, status.capitalize())
 

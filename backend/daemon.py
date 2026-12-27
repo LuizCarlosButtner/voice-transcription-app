@@ -1,5 +1,6 @@
 import asyncio
 import json
+import queue
 import threading
 import time
 import uuid
@@ -80,7 +81,10 @@ class ServicoVoz:
         self._caminho_audio_atual: Optional[Path] = None
 
         self._esta_gravando = False
-        self._esta_processando = False
+        self._fila_transcricoes: queue.Queue = queue.Queue()
+        self._itens_em_processamento: int = 0
+        self._trava_fila = threading.Lock()
+        self._thread_trabalhador_fila: Optional[threading.Thread] = None
         self._modo_atual = "ocioso"  # "ocioso" | "segurando" | "alternado"
         self._estado_atual = "idle"
         self._detalhe_atual = "Pronto"
@@ -106,7 +110,11 @@ class ServicoVoz:
 
     @property
     def esta_processando(self) -> bool:
-        return self._esta_processando
+        return self._itens_em_processamento > 0
+
+    @property
+    def tamanho_fila(self) -> int:
+        return self._itens_em_processamento
 
     @property
     def modo_atual(self) -> str:
@@ -407,9 +415,6 @@ class ServicoVoz:
             self._tecla_atalho_pressionada = True
             self._instante_tecla_pressionada = time.monotonic()
 
-            if self._esta_processando:
-                return
-
             configuracoes = obter_configuracoes()
             modo_configurado = configuracoes.modo_acionamento
 
@@ -493,9 +498,9 @@ class ServicoVoz:
                     )
 
     def iniciar_gravacao_manual(self) -> bool:
-        """Inicia uma gravação acionada manualmente pela interface ou menu."""
+        """Inicia uma gravação manual mesmo enquanto transcrições anteriores rodam na fila."""
         with self._trava:
-            if self._esta_gravando or self._esta_processando:
+            if self._esta_gravando:
                 return False
             self._modo_atual = "alternado"
             self._tecla_atalho_pressionada = False
@@ -568,13 +573,88 @@ class ServicoVoz:
             return
 
         nome_app_destino = self._info_app_ativo.get("name") or "aplicativo ativo"
-        self._definir_status("listening", f"Gravando para {nome_app_destino}...")
-        self._emitir_toast(
-            "Gravando áudio",
-            f"Destino: {nome_app_destino}",
-            tipo="gravando",
-            duracao_segundos=2.8,
-        )
+        pendentes_fila = self._itens_em_processamento
+        if pendentes_fila > 0:
+            self._definir_status(
+                "listening",
+                f"Gravando para {nome_app_destino} ({pendentes_fila} na fila)...",
+            )
+            self._emitir_toast(
+                "Gravando áudio",
+                f"{nome_app_destino} · {pendentes_fila} na fila",
+                tipo="gravando",
+                duracao_segundos=2.8,
+            )
+        else:
+            self._definir_status("listening", f"Gravando para {nome_app_destino}...")
+            self._emitir_toast(
+                "Gravando áudio",
+                f"Destino: {nome_app_destino}",
+                tipo="gravando",
+                duracao_segundos=2.8,
+            )
+
+    def _garantir_trabalhador_fila(self) -> None:
+        """Mantém um único worker FIFO consumindo transcrições em ordem sem bloquear novas gravações."""
+        with self._trava_fila:
+            if (
+                self._thread_trabalhador_fila is not None
+                and self._thread_trabalhador_fila.is_alive()
+            ):
+                return
+
+            def _laco_fila() -> None:
+                while True:
+                    try:
+                        tarefa = self._fila_transcricoes.get(timeout=0.5)
+                    except queue.Empty:
+                        with self._trava_fila:
+                            if self._fila_transcricoes.empty() and self._itens_em_processamento <= 0:
+                                self._thread_trabalhador_fila = None
+                                break
+                        continue
+
+                    try:
+                        (
+                            id_item,
+                            caminho_item,
+                            duracao_item,
+                            fatias_item,
+                            info_app_item,
+                        ) = tarefa
+                        asyncio.run(
+                            self._processar_fluxo_completo(
+                                id_item,
+                                caminho_item,
+                                duracao_item,
+                                arquivos_fatias=fatias_item,
+                                info_app_origem=info_app_item,
+                            )
+                        )
+                    except Exception as erro:
+                        print(f"[DAEMON] Erro ao processar item da fila de transcrição: {erro}")
+                    finally:
+                        with self._trava_fila:
+                            self._itens_em_processamento = max(0, self._itens_em_processamento - 1)
+                            restantes = self._itens_em_processamento
+                        self._fila_transcricoes.task_done()
+
+                        if self._esta_gravando:
+                            pass
+                        elif restantes > 0:
+                            self._definir_status(
+                                "processing",
+                                f"Transcrevendo fila ({restantes} restante(s))...",
+                            )
+                        elif self._estado_atual == "processing":
+                            self._definir_status("idle", "Concluído")
+
+            self._thread_trabalhador_fila = threading.Thread(
+                target=_laco_fila,
+                name="FilaTranscricoesFIFOThread",
+                daemon=True,
+            )
+            self._thread_trabalhador_fila.start()
 
     def _executar_parada(self) -> None:
         self._esta_gravando = False
@@ -584,19 +664,14 @@ class ServicoVoz:
 
         id_registro = self._id_registro_atual
         caminho_audio = self._caminho_audio_atual
+        info_app_snapshot = dict(self._info_app_ativo or {})
+        self._id_registro_atual = None
+        self._caminho_audio_atual = None
 
         if not id_registro or not caminho_audio:
-            self._definir_status("idle", "Pronto")
+            if not self.esta_processando:
+                self._definir_status("idle", "Pronto")
             return
-
-        self._esta_processando = True
-        self._definir_status("processing", "Transcrevendo...")
-        self._emitir_toast(
-            "Transcrevendo áudio...",
-            "Processando fala gravada",
-            tipo="transcrevendo",
-            persistente=True,
-        )
 
         info_gravacao = gravador.parar(caminho_destino=caminho_audio, limpar_fatias=False)
         duracao_ms = int(info_gravacao.get("duration_ms", 0) or 0)
@@ -605,7 +680,6 @@ class ServicoVoz:
         ]
 
         if not info_gravacao.get("ok"):
-            self._esta_processando = False
             motivo = info_gravacao.get("reason", "Erro de captura")
             gerenciador_historico.marcar_erro(
                 id_registro,
@@ -613,7 +687,9 @@ class ServicoVoz:
                 motivo,
                 arquivos_fatias=fatias_sessao or None,
             )
-            self._definir_status("error", "Erro ao salvar áudio")
+            if not self.esta_processando:
+                self._definir_status("error", "Erro ao salvar áudio")
+            self._emitir_toast("Erro ao salvar áudio", motivo[:60], tipo="erro", duracao_segundos=3.5)
             return
 
         caminho_final_audio = Path(info_gravacao.get("path") or caminho_audio)
@@ -624,27 +700,40 @@ class ServicoVoz:
                     Path(caminho_fatia).unlink(missing_ok=True)
                 except Exception:
                     pass
-            self._esta_processando = False
             gerenciador_historico.marcar_vazio(
                 id_registro, duracao_ms, caminho_audio=str(caminho_final_audio)
             )
-            self._definir_status("idle", "Áudio vazio ou muito curto")
+            if not self.esta_processando:
+                self._definir_status("idle", "Áudio vazio ou muito curto")
             return
 
-        def _tarefa_segundo_plano() -> None:
-            try:
-                asyncio.run(
-                    self._processar_fluxo_completo(
-                        id_registro,
-                        caminho_final_audio,
-                        duracao_ms,
-                        arquivos_fatias=fatias_sessao,
-                    )
-                )
-            finally:
-                self._esta_processando = False
+        with self._trava_fila:
+            self._itens_em_processamento += 1
+            total_fila = self._itens_em_processamento
 
-        threading.Thread(target=_tarefa_segundo_plano, daemon=True).start()
+        self._fila_transcricoes.put(
+            (
+                id_registro,
+                caminho_final_audio,
+                duracao_ms,
+                fatias_sessao,
+                info_app_snapshot,
+            )
+        )
+        self._garantir_trabalhador_fila()
+
+        detalhe_fila = (
+            f"Transcrevendo ({total_fila} na fila)..."
+            if total_fila > 1
+            else "Transcrevendo..."
+        )
+        self._definir_status("processing", detalhe_fila)
+        self._emitir_toast(
+            "Transcrevendo áudio..." if total_fila == 1 else f"Na fila ({total_fila} áudios)",
+            "Pode apertar Option para gravar outro" if total_fila >= 1 else "Processando fala",
+            tipo="transcrevendo",
+            persistente=True,
+        )
 
     async def _processar_fluxo_completo(
         self,
@@ -652,9 +741,11 @@ class ServicoVoz:
         caminho_audio: Path,
         duracao_ms: int,
         arquivos_fatias: Optional[list[str]] = None,
+        info_app_origem: Optional[dict] = None,
     ) -> None:
         configuracoes = obter_configuracoes()
         lista_fatias = [str(f) for f in (arquivos_fatias or []) if f]
+        info_app_sessao = info_app_origem if info_app_origem is not None else self._info_app_ativo
         def _ao_progredir_transcricao(parte: int, total: int, provedor_nome: str) -> None:
             rotulo = _rotular_provedor(provedor_nome) if provedor_nome != "iniciando" else ""
             if total > 1:
@@ -724,7 +815,8 @@ class ServicoVoz:
                         tipo="aviso",
                         duracao_segundos=4.0,
                     )
-                    self._definir_status("error", mensagem_erro)
+                    if not self._esta_gravando and self._itens_em_processamento <= 1:
+                        self._definir_status("error", mensagem_erro)
                     self._notificar_conclusao_transcricao(texto_parcial, False)
                     self._registrar_falha_operacional(mensagem_erro)
                     return
@@ -743,7 +835,8 @@ class ServicoVoz:
                     tipo="erro",
                     duracao_segundos=4.0,
                 )
-                self._definir_status("error", mensagem_erro)
+                if not self._esta_gravando and self._itens_em_processamento <= 1:
+                    self._definir_status("error", mensagem_erro)
                 self._registrar_falha_operacional(mensagem_erro)
                 return
 
@@ -752,7 +845,7 @@ class ServicoVoz:
             provedor_usado = resultado_stt.get("provider", configuracoes.provedor)
 
             deve_traduzir = configuracoes.traduzir_para_ingles
-            nome_app_ativo = (self._info_app_ativo.get("name") or "").lower()
+            nome_app_ativo = (info_app_sessao.get("name") or "").lower()
             if not deve_traduzir and configuracoes.apps_traducao_automatica:
                 for app_auto in configuracoes.apps_traducao_automatica:
                     if app_auto.lower() in nome_app_ativo:
@@ -824,7 +917,8 @@ class ServicoVoz:
                             Path(caminho_fatia).unlink(missing_ok=True)
                         except Exception:
                             pass
-                self._definir_status("idle", "Concluído e enviado")
+                if not self._esta_gravando and self._itens_em_processamento <= 1:
+                    self._definir_status("idle", "Concluído e enviado")
                 self._emitir_toast(
                     "Texto inserido",
                     f"Motor: {_rotular_provedor(provedor_usado)}",
@@ -844,7 +938,8 @@ class ServicoVoz:
                     motivo="Texto transcrito e copiado — inserção automática no cursor não confirmada",
                     arquivos_fatias=lista_fatias or None,
                 )
-                self._definir_status("idle", "Copiado — clique no campo e dê Cmd+V")
+                if not self._esta_gravando and self._itens_em_processamento <= 1:
+                    self._definir_status("idle", "Copiado — clique no campo e dê Cmd+V")
                 self._emitir_toast(
                     "Copiado para Cmd+V",
                     "Nenhum campo focado — bolha ativa por 40s",
@@ -864,7 +959,8 @@ class ServicoVoz:
                 caminho_audio=str(caminho_audio),
                 arquivos_fatias=lista_fatias or None,
             )
-            self._definir_status("error", str(erro))
+            if not self._esta_gravando and self._itens_em_processamento <= 1:
+                self._definir_status("error", str(erro))
             self._emitir_toast("Erro inesperado", str(erro)[:70], tipo="erro", duracao_segundos=4.0)
             self._registrar_falha_operacional(str(erro))
 
@@ -1045,7 +1141,7 @@ class ServicoVoz:
                 )
                 self._thread_supervisao_escuta.start()
 
-        if not ja_estava_ativo and escuta_ok and not self._esta_gravando and not self._esta_processando:
+        if not ja_estava_ativo and escuta_ok and not self._esta_gravando and not self.esta_processando:
             self._definir_status("idle", "Pronto")
 
         return escuta_ok
@@ -1064,13 +1160,20 @@ class ServicoVoz:
 
     def obter_estado_tempo_real(self) -> dict:
         """Retorna snapshot em tempo real para o stream SSE `/eventos` e API `/status`."""
+        bandas = (
+            gravador.obter_bandas_voz()
+            if hasattr(gravador, "obter_bandas_voz")
+            else [0.0] * 13
+        )
         return {
             "estado": self._estado_atual,
             "detalhe": self._detalhe_atual,
             "esta_gravando": self.esta_gravando,
             "esta_processando": self.esta_processando,
+            "tamanho_fila": self._itens_em_processamento,
             "modo_atual": self.modo_atual,
             "nivel_voz": float(gravador.nivel_atual),
+            "bandas_voz": bandas,
             "escuta_ativa": self.escuta_ativa,
             "erros_consecutivos": self._erros_consecutivos,
             "provedor_ativo_efetivo": transcritor.obter_ultimo_provedor_utilizado(),

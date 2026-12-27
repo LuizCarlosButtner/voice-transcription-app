@@ -229,5 +229,5 @@ def test_provedor_whisper_local_descobre_modelos_e_executa_cli(
         )
         provedor = ProvedorWhisperLocal(binario_whisper=binario, modelos_forcados=modelo_tiny)
         resultado = asyncio.run(provedor.transcrever(caminho_ogg, idioma="pt"))
-        assert resultado["ok"] is True
+        assert resultado["ok"] is True, resultado
         assert resultado["provider"].startswith("whisper_local:")
