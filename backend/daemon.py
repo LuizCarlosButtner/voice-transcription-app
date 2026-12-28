@@ -25,6 +25,7 @@ from protocolo_inicializacao import protocolo_inicializacao
 from recorder import gravador
 from rewriter import reescritor
 from roteador_chaves_groq import redigir_segredos, roteador_chaves_groq
+from registrador_logs import registrar_evento
 from transcriber import extrair_delta_sobreposto, transcritor
 
 _DIRETORIO_AUDIOS_INICIAL = DIRETORIO_AUDIOS
@@ -223,13 +224,28 @@ class SessaoStreamingFatias:
             rotulo_progresso=f"P{numero_parte}",
         )
 
-        resultado = await transcritor.transcrever_fatia_unica(
-            caminho_fatia,
-            idioma=self.idioma,
-            contexto_anterior=self.contexto_atual,
-            ao_trocar_provedor=_ao_trocar_motor,
+        resultado = await asyncio.wait_for(
+            transcritor.transcrever_fatia_unica(
+                caminho_fatia,
+                idioma=self.idioma,
+                contexto_anterior=self.contexto_atual,
+                ao_trocar_provedor=_ao_trocar_motor,
+            ),
+            timeout=90.0,
         )
         self.tempo_total_ms += int(resultado.get("took_ms", 0) or 0)
+        registrar_evento(
+            "daemon",
+            "streaming_fatia",
+            "Fatia processada no streaming",
+            nivel="INFO" if resultado.get("ok") else "WARNING",
+            id_sessao=self.id_sessao,
+            parte=numero_parte,
+            provedor=resultado.get("provider"),
+            ok=resultado.get("ok"),
+            took_ms=resultado.get("took_ms"),
+            erro=redigir_segredos(str(resultado.get("error") or "")) if not resultado.get("ok") else None,
+        )
 
         if self._cancelada.is_set():
             self._servico._ocultar_toast(chave_toast)
@@ -348,6 +364,7 @@ class ServicoVoz:
         self.ao_concluir_transcricao: Optional[Callable[[str, bool], None]] = None
         self.ao_exibir_toast: Optional[Callable[..., None]] = None
         self.ao_ocultar_toast: Optional[Callable[[Optional[str]], None]] = None
+        self.ao_ocultar_toasts_por_tipo: Optional[Callable[[str], None]] = None
         self.ao_solicitar_reinicio: Optional[Callable[[str], None]] = None
         self._observadores_status: list[Callable[[str, Optional[str]], None]] = []
         self._ultimo_texto_transcrito: str = ""
@@ -608,6 +625,15 @@ class ServicoVoz:
         except Exception:
             pass
 
+    def _ocultar_toasts_por_tipo(self, tipo: str) -> None:
+        """Solicita fechamento suave de todos os toasts residuais de um tipo (ex.: 'transcrevendo')."""
+        if self.ao_ocultar_toasts_por_tipo is None:
+            return
+        try:
+            self.ao_ocultar_toasts_por_tipo(tipo)
+        except Exception:
+            pass
+
     def _arquivo_estado_reinicio(self) -> Path:
         return modulo_config.DIRETORIO_BASE_APP / ".estado_reinicio.json"
 
@@ -715,8 +741,19 @@ class ServicoVoz:
 
     def _definir_status(self, status: str, detalhe: Optional[str] = None) -> None:
         """Notifica todos os observadores e o callback principal sobre mudança de status."""
+        anterior = self._estado_atual
         self._estado_atual = status
         self._detalhe_atual = detalhe or ""
+        if anterior != status or status in ("error", "no_focus"):
+            registrar_evento(
+                "daemon",
+                "status",
+                f"{anterior} -> {status}",
+                nivel="WARNING" if status in ("error", "no_focus") else "INFO",
+                detalhe=self._detalhe_atual,
+                gravando=self._esta_gravando,
+                fila=self._itens_em_processamento,
+            )
 
         if self.ao_mudar_status is not None:
             try:
@@ -1066,6 +1103,14 @@ class ServicoVoz:
                             fatias_item,
                             info_app_item,
                         ) = tarefa
+                        registrar_evento(
+                            "daemon",
+                            "fila_inicio",
+                            "Iniciando processamento da fila FIFO",
+                            id_registro=id_item,
+                            duracao_ms=duracao_item,
+                            fatias=len(fatias_item or []),
+                        )
                         asyncio.run(
                             self._processar_fluxo_completo(
                                 id_item,
@@ -1076,12 +1121,29 @@ class ServicoVoz:
                             )
                         )
                     except Exception as erro:
-                        print(f"[DAEMON] Erro ao processar item da fila de transcrição: {erro}")
+                        registrar_evento(
+                            "daemon",
+                            "fila_erro",
+                            "Erro não tratado ao processar item da fila FIFO",
+                            nivel="ERROR",
+                            incluir_traceback=True,
+                            id_registro=id_item if "id_item" in locals() else "",
+                            erro=redigir_segredos(str(erro)),
+                        )
                     finally:
+                        if "id_item" in locals() and id_item:
+                            self._ocultar_toast(f"transcrevendo_{id_item}")
                         with self._trava_fila:
                             self._itens_em_processamento = max(0, self._itens_em_processamento - 1)
                             restantes = self._itens_em_processamento
-                        self._fila_transcricoes.task_done()
+                        registrar_evento(
+                            "daemon",
+                            "fila_fim",
+                            "Item concluído na fila FIFO",
+                            id_registro=id_item if "id_item" in locals() else "",
+                            restantes=restantes,
+                            gravando=self._esta_gravando,
+                        )
 
                         if self._esta_gravando:
                             if restantes == 0:
@@ -1100,8 +1162,10 @@ class ServicoVoz:
                             )
                         else:
                             self._ocultar_toast("transcrevendo")
+                            self._ocultar_toasts_por_tipo("transcrevendo")
                             if self._estado_atual == "processing":
                                 self._definir_status("idle", "Concluído")
+                        self._fila_transcricoes.task_done()
 
             self._thread_trabalhador_fila = threading.Thread(
                 target=_laco_fila,
@@ -1178,20 +1242,12 @@ class ServicoVoz:
                 sessao_streaming.finalizar_enfileiramento()
                 self._sessoes_streaming.pop(id_registro, None)
 
+        # Calcula e emite o toast ANTES de enfileirar no worker FIFO para eliminar corrida
+        # em que o worker concluía e chamava _ocultar_toast antes do toast ser exibido.
+        usando_streaming = id_registro in self._sessoes_streaming
         with self._trava_fila:
-            self._itens_em_processamento += 1
-            total_fila = self._itens_em_processamento
-
-        self._fila_transcricoes.put(
-            (
-                id_registro,
-                caminho_final_audio,
-                duracao_ms,
-                fatias_sessao,
-                copia_info_app,
-            )
-        )
-        self._garantir_trabalhador_fila()
+            total_fila = self._itens_em_processamento + 1
+            self._itens_em_processamento = total_fila
 
         detalhe_fila = (
             f"Transcrevendo ({total_fila} na fila)..."
@@ -1205,7 +1261,7 @@ class ServicoVoz:
             if modo_toasts_cfg == "individual"
             else "transcrevendo"
         )
-        if id_registro not in self._sessoes_streaming:
+        if not usando_streaming:
             self._emitir_toast(
                 "Transcrevendo áudio..." if total_fila == 1 else f"Na fila ({total_fila} áudios)",
                 "Pode apertar Option para gravar outro",
@@ -1214,6 +1270,28 @@ class ServicoVoz:
                 chave_grupo=chave_toast_fila,
                 progresso_estimado_segundos=5.0,
             )
+
+        registrar_evento(
+            "daemon",
+            "parada_gravacao",
+            "Gravação encerrada e enfileirada para transcrição",
+            id_registro=id_registro,
+            duracao_ms=duracao_ms,
+            fatias=len(fatias_sessao),
+            streaming=usando_streaming,
+            total_fila=total_fila,
+        )
+
+        self._fila_transcricoes.put(
+            (
+                id_registro,
+                caminho_final_audio,
+                duracao_ms,
+                fatias_sessao,
+                copia_info_app,
+            )
+        )
+        self._garantir_trabalhador_fila()
 
     async def _processar_fluxo_completo(
         self,
@@ -1307,37 +1385,63 @@ class ServicoVoz:
                     self._ocultar_toast(chave_toast_item)
                     self._ocultar_toast("transcrevendo")
                 try:
-                    resultado_stt = await transcritor.transcrever_fatias(
-                        fatias_validas,
-                        idioma=configuracoes.idioma,
-                        ao_progredir=_ao_progredir_transcricao,
-                        ao_concluir_fatia=_ao_concluir_fatia_lote,
-                    )
-                except TypeError:
-                    try:
-                        resultado_stt = await transcritor.transcrever_fatias(
+                    resultado_stt = await asyncio.wait_for(
+                        transcritor.transcrever_fatias(
                             fatias_validas,
                             idioma=configuracoes.idioma,
                             ao_progredir=_ao_progredir_transcricao,
+                            ao_concluir_fatia=_ao_concluir_fatia_lote,
+                        ),
+                        timeout=180.0,
+                    )
+                except TypeError:
+                    try:
+                        resultado_stt = await asyncio.wait_for(
+                            transcritor.transcrever_fatias(
+                                fatias_validas,
+                                idioma=configuracoes.idioma,
+                                ao_progredir=_ao_progredir_transcricao,
+                            ),
+                            timeout=180.0,
                         )
                     except TypeError:
-                        resultado_stt = await transcritor.transcrever_fatias(
-                            fatias_validas,
-                            idioma=configuracoes.idioma,
+                        resultado_stt = await asyncio.wait_for(
+                            transcritor.transcrever_fatias(
+                                fatias_validas,
+                                idioma=configuracoes.idioma,
+                            ),
+                            timeout=180.0,
                         )
             else:
                 try:
-                    resultado_stt = await transcritor.transcrever(
-                        caminho_audio,
-                        idioma=configuracoes.idioma,
-                        ao_progredir=_ao_progredir_transcricao,
+                    resultado_stt = await asyncio.wait_for(
+                        transcritor.transcrever(
+                            caminho_audio,
+                            idioma=configuracoes.idioma,
+                            ao_progredir=_ao_progredir_transcricao,
+                        ),
+                        timeout=180.0,
                     )
                 except TypeError:
-                    resultado_stt = await transcritor.transcrever(
-                        caminho_audio,
-                        idioma=configuracoes.idioma,
+                    resultado_stt = await asyncio.wait_for(
+                        transcritor.transcrever(
+                            caminho_audio,
+                            idioma=configuracoes.idioma,
+                        ),
+                        timeout=180.0,
                     )
             self._ocultar_toast(chave_toast_item)
+            registrar_evento(
+                "daemon",
+                "stt_concluido",
+                "Etapa STT finalizada",
+                nivel="INFO" if resultado_stt.get("ok") else "ERROR",
+                id_registro=id_registro,
+                provedor=resultado_stt.get("provider"),
+                ok=resultado_stt.get("ok"),
+                took_ms=resultado_stt.get("took_ms"),
+                caracteres=len(str(resultado_stt.get("text") or "")),
+            )
             if not resultado_stt.get("ok") or not resultado_stt.get("text"):
                 mensagem_erro = redigir_segredos(
                     resultado_stt.get("error") or "Transcrição não retornou texto"
@@ -1403,11 +1507,14 @@ class ServicoVoz:
                         deve_traduzir = True
                         break
 
-            resultado_reescrita = await reescritor.reescrever(
-                texto_bruto=texto_bruto,
-                tom=configuracoes.tom,
-                correcao_gramatical=configuracoes.correcao_gramatical,
-                traduzir_para_ingles=deve_traduzir,
+            resultado_reescrita = await asyncio.wait_for(
+                reescritor.reescrever(
+                    texto_bruto=texto_bruto,
+                    tom=configuracoes.tom,
+                    correcao_gramatical=configuracoes.correcao_gramatical,
+                    traduzir_para_ingles=deve_traduzir,
+                ),
+                timeout=45.0,
             )
             texto_final = resultado_reescrita.get("text", texto_bruto).strip()
             gramatica_aplicada = bool(resultado_reescrita.get("grammar_fixed", False))
@@ -1508,6 +1615,15 @@ class ServicoVoz:
 
         except Exception as erro:
             erro_seguro = redigir_segredos(str(erro))
+            registrar_evento(
+                "daemon",
+                "fluxo_erro",
+                "Erro inesperado no fluxo completo de transcrição",
+                nivel="ERROR",
+                incluir_traceback=True,
+                id_registro=id_registro,
+                erro=erro_seguro,
+            )
             gerenciador_historico.marcar_erro(
                 id_registro,
                 duracao_ms,
@@ -1519,6 +1635,8 @@ class ServicoVoz:
                 self._definir_status("error", erro_seguro)
             self._emitir_toast("Erro inesperado", erro_seguro[:70], tipo="erro", duracao_segundos=4.0)
             self._registrar_falha_operacional(erro_seguro)
+        finally:
+            self._ocultar_toast(chave_toast_item)
 
     async def _finalizar_sessao_streaming(
         self,
@@ -1531,16 +1649,31 @@ class ServicoVoz:
     ) -> None:
         """Consolida o resultado de uma sessão transcrita progressivamente durante a gravação."""
         await asyncio.to_thread(sessao.aguardar_conclusao, 180.0)
+        self._ocultar_toast(f"transcrevendo_{id_registro}")
+        self._ocultar_toast("transcrevendo")
+        for chave_emitida in list(sessao._chaves_toasts_emitidos):
+            if chave_emitida == "transcrevendo":
+                self._ocultar_toast(chave_emitida)
 
         texto_bruto = sessao.texto_bruto_acumulado.strip()
         texto_final = (sessao.texto_final_acumulado or texto_bruto).strip()
         provedor_usado = sessao.provedor_principal or configuracoes.provedor
 
         if not texto_final:
+            for chave_emitida in list(sessao._chaves_toasts_emitidos):
+                self._ocultar_toast(chave_emitida)
             motivo = redigir_segredos(
                 " | ".join(sessao.erros_fatias)
                 if sessao.erros_fatias
                 else "Transcrição progressiva não retornou texto"
+            )
+            registrar_evento(
+                "daemon",
+                "streaming_vazio",
+                "Sessão de streaming concluída sem texto",
+                nivel="ERROR",
+                id_registro=id_registro,
+                motivo=motivo,
             )
             gerenciador_historico.marcar_erro(
                 id_registro,

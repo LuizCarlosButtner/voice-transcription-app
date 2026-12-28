@@ -30,6 +30,7 @@ from PyObjCTools import AppHelper
 
 from config import obter_configuracoes
 from recorder import gravador
+from registrador_logs import registrar_evento
 
 LARGURA_PADRAO_OVERLAY = 440.0
 ALTURA_PADRAO_OVERLAY = 220.0
@@ -46,6 +47,7 @@ MAX_TOASTS_VISIVEIS = 5
 MAX_TOASTS_CAPACIDADE_MAXIMA = 8
 ALTURA_PILHA_TOASTS = (MAX_TOASTS_VISIVEIS * (ALTURA_TOAST + ESPACAMENTO_TOAST)) + 10.0
 DURACAO_PADRAO_TOAST_SEGUNDOS = 2.8
+TIMEOUT_SEGURANCA_TOAST_PERSISTENTE_SEGUNDOS = 95.0
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
 INTERVALO_QUADRO_SEGUNDOS = 1.0 / 50.0
@@ -1643,6 +1645,26 @@ class VisaoToastNotificacao(NSView):
         self.setNeedsDisplay_(True)
 
     @objc.python_method
+    def iniciar_saida_por_tipo(self, tipo: str) -> int:
+        """Recolhe suavemente todos os toasts ativos de um determinado tipo (ex.: 'transcrevendo')."""
+        tipo_alvo = str(tipo or "").strip().lower()
+        if not tipo_alvo:
+            return 0
+        agora = time.monotonic()
+        removidos = 0
+        for item in self._itens:
+            if item.get("saindo"):
+                continue
+            if str(item.get("tipo") or "").strip().lower() == tipo_alvo:
+                item["persistente"] = False
+                item["saindo"] = True
+                item["instante_saida"] = agora
+                removidos += 1
+        if removidos:
+            self.setNeedsDisplay_(True)
+        return removidos
+
+    @objc.python_method
     def ocultar_imediato(self) -> None:
         self._itens.clear()
         self.setNeedsDisplay_(True)
@@ -1669,6 +1691,27 @@ class VisaoToastNotificacao(NSView):
                 continue
 
             if not item["persistente"] and (agora - item["instante_criacao"]) >= item["duracao_segundos"]:
+                item["saindo"] = True
+                item["instante_saida"] = agora
+                restantes.append(item)
+                continue
+
+            # Watchdog de segurança: impede que qualquer toast persistente fique preso eternamente na tela
+            if (
+                item["persistente"]
+                and item.get("tipo") == "transcrevendo"
+                and (agora - item["instante_criacao"]) >= TIMEOUT_SEGURANCA_TOAST_PERSISTENTE_SEGUNDOS
+            ):
+                registrar_evento(
+                    "overlay",
+                    "watchdog_toast",
+                    "Toast persistente de transcrição recolhido automaticamente por timeout de segurança",
+                    nivel="WARNING",
+                    chave_grupo=item.get("chave_grupo"),
+                    titulo=item.get("titulo"),
+                    idade_segundos=round(agora - item["instante_criacao"], 1),
+                )
+                item["persistente"] = False
                 item["saindo"] = True
                 item["instante_saida"] = agora
                 restantes.append(item)
@@ -2504,6 +2547,23 @@ class OverlayFlutuanteNativo:
                 self._evento_atividade.set()
 
         _executar_na_thread_principal(_ocultar_toast_interface)
+
+    def ocultar_toasts_por_tipo(self, tipo: str) -> None:
+        """Inicia saída suave de todos os toasts ativos de um determinado tipo."""
+        def _ocultar_por_tipo_interface() -> None:
+            if self._visao_toast is not None and self._toast_visivel:
+                qtd = self._visao_toast.iniciar_saida_por_tipo(tipo)
+                if qtd > 0:
+                    registrar_evento(
+                        "overlay",
+                        "limpeza_toasts_tipo",
+                        "Toasts residuais recolhidos por tipo",
+                        tipo=tipo,
+                        quantidade=qtd,
+                    )
+                    self._evento_atividade.set()
+
+        _executar_na_thread_principal(_ocultar_por_tipo_interface)
 
     def exibir_bolha_recuperacao(
         self,

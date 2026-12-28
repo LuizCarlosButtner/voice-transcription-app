@@ -934,11 +934,37 @@ class GravadorAudio:
                     target=self._laco_supervisor, daemon=True
                 )
                 self._thread_supervisora.start()
+                try:
+                    from registrador_logs import registrar_evento
+
+                    registrar_evento(
+                        "recorder",
+                        "inicio_gravacao",
+                        "Captura de áudio iniciada",
+                        id_sessao=self._id_sessao,
+                        dispositivo=nome_dispositivo,
+                        taxa_hz=taxa_escolhida,
+                    )
+                except Exception:
+                    pass
                 return True, "Gravação iniciada"
             except Exception as erro:
                 self._esta_gravando = False
                 self.nivel_atual = 0.0
                 self._fluxo = None
+                try:
+                    from registrador_logs import registrar_evento
+
+                    registrar_evento(
+                        "recorder",
+                        "erro_abertura",
+                        "Falha ao abrir dispositivo de áudio",
+                        nivel="ERROR",
+                        incluir_traceback=True,
+                        erro=str(erro),
+                    )
+                except Exception:
+                    pass
                 return False, f"Falha ao abrir dispositivo de áudio: {erro}"
 
     def parar(

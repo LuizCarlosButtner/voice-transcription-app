@@ -194,6 +194,17 @@ const botaoRestaurarAjustes = document.getElementById("btn-reset-settings");
 const conteinerNotificacoes = document.getElementById("toast-container");
 const anunciadorAcessivel = document.getElementById("anunciador-acessivel");
 
+const consoleLogsApp = document.getElementById("console-logs-app");
+const metaArquivoLogs = document.getElementById("logs-meta-arquivo");
+const filtroNivelLogs = document.getElementById("logs-filtro-nivel");
+const filtroBuscaLogs = document.getElementById("logs-filtro-busca");
+const filtroLimiteLogs = document.getElementById("logs-filtro-limite");
+const botaoAtualizarLogs = document.getElementById("btn-atualizar-logs");
+const botaoCopiarLogs = document.getElementById("btn-copiar-logs");
+const botaoLimparLogs = document.getElementById("btn-limpar-logs");
+let ultimasLinhasLogsCache = [];
+let temporizadorFiltroLogs = null;
+
 let chavesByokEmCache = [];
 let formularioAjustesSujo = false;
 let formularioByokSujo = false;
@@ -422,6 +433,39 @@ function configurarOuvintesEventos() {
 
   formularioConfiguracoes?.addEventListener("submit", salvarConfiguracoes);
   botaoRestaurarAjustes?.addEventListener("click", restaurarPadroes);
+
+  botaoAtualizarLogs?.addEventListener("click", () => carregarLogsAplicativo());
+  filtroNivelLogs?.addEventListener("change", () => carregarLogsAplicativo());
+  filtroLimiteLogs?.addEventListener("change", () => carregarLogsAplicativo());
+  filtroBuscaLogs?.addEventListener("input", () => {
+    clearTimeout(temporizadorFiltroLogs);
+    temporizadorFiltroLogs = setTimeout(() => carregarLogsAplicativo(), 260);
+  });
+  botaoCopiarLogs?.addEventListener("click", async () => {
+    try {
+      const texto = ultimasLinhasLogsCache
+        .map((it) => `${it.timestamp} | ${it.nivel} | ${it.modulo} | ${it.mensagem}`)
+        .join("\n");
+      if (!texto) {
+        exibirNotificacao("Nenhuma linha de log carregada para copiar.", "alerta");
+        return;
+      }
+      await navigator.clipboard.writeText(texto);
+      exibirNotificacao(`${ultimasLinhasLogsCache.length} linha(s) copiada(s).`, "sucesso");
+    } catch (erro) {
+      exibirNotificacao(`Não foi possível copiar os logs: ${erro.message}`, "erro");
+    }
+  });
+  botaoLimparLogs?.addEventListener("click", async () => {
+    try {
+      const resp = await fetch(`${BASE_API}/logs/limpar`, { method: "POST" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await carregarLogsAplicativo();
+      exibirNotificacao("Arquivo de log limpo com sucesso.", "sucesso");
+    } catch (erro) {
+      exibirNotificacao(`Erro ao limpar logs: ${erro.message}`, "erro");
+    }
+  });
 }
 
 function ativarAba(botaoSelecionado) {
@@ -439,6 +483,55 @@ function ativarAba(botaoSelecionado) {
   });
   if (idAlvo === "tab-studio") {
     redimensionarCanvasAltaDefinicao();
+  } else if (idAlvo === "tab-saude") {
+    carregarLogsAplicativo();
+  }
+}
+
+async function carregarLogsAplicativo() {
+  if (!consoleLogsApp) return;
+  const params = new URLSearchParams();
+  params.set("limit", filtroLimiteLogs?.value || "250");
+  const nivel = filtroNivelLogs?.value || "TODOS";
+  if (nivel && nivel !== "TODOS") params.set("level", nivel);
+  const busca = (filtroBuscaLogs?.value || "").trim();
+  if (busca) params.set("query", busca);
+
+  try {
+    const resp = await fetch(`${BASE_API}/logs?${params.toString()}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const dados = await resp.json();
+    const linhas = Array.isArray(dados.linhas) ? dados.linhas : [];
+    ultimasLinhasLogsCache = linhas;
+
+    if (metaArquivoLogs) {
+      const kb = ((Number(dados.total_arquivo_bytes) || 0) / 1024).toFixed(1);
+      metaArquivoLogs.textContent = `${dados.caminho || "aplicativo.log"} · ${kb} KB · ${linhas.length}/${dados.total_encontradas ?? linhas.length} linha(s)`;
+    }
+
+    if (linhas.length === 0) {
+      consoleLogsApp.innerHTML = `<p class="descricao-pagina">Nenhum evento encontrado para os filtros selecionados.</p>`;
+      return;
+    }
+
+    const seloMapa = { ERROR: "✕ ERRO", WARNING: "⚠ AVISO", INFO: "✓ INFO" };
+    // Mais recentes no topo para leitura imediata de erros
+    const ordenadas = [...linhas].reverse();
+    consoleLogsApp.innerHTML = ordenadas.map((item) => {
+      const nivelItem = String(item.nivel || "INFO").toUpperCase();
+      const classeNivel = nivelItem.toLowerCase();
+      const selo = seloMapa[nivelItem] || nivelItem;
+      return `
+        <div class="linha-log-item nivel-${escaparHtml(classeNivel)}">
+          <span class="log-ts">${escaparHtml(item.timestamp || "")}</span>
+          <span class="log-selo ${escaparHtml(classeNivel)}">${escaparHtml(selo)}</span>
+          <span class="log-mod">${escaparHtml(item.modulo || "app")}</span>
+          <span class="log-msg">${escaparHtml(item.mensagem || "")}</span>
+        </div>
+      `;
+    }).join("");
+  } catch (erro) {
+    consoleLogsApp.innerHTML = `<p class="descricao-pagina">Falha ao carregar logs: ${escaparHtml(erro.message)}</p>`;
   }
 }
 

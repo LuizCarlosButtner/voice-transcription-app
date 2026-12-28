@@ -6,6 +6,7 @@ from typing import Any, Optional
 import httpx
 
 from config import obter_configuracoes
+from registrador_logs import registrar_evento
 from roteador_chaves_groq import ChaveGroqCandidata, redigir_segredos, roteador_chaves_groq
 
 URL_CHAT_GROQ = "https://api.groq.com/openai/v1/chat/completions"
@@ -277,9 +278,26 @@ class ReescritorTexto:
                             if cod == 200 and txt_res:
                                 if not self._chave_explicita:
                                     roteador.registrar_sucesso(candidata.id_chave)
+                                registrar_evento(
+                                    "reescritor",
+                                    "sucesso",
+                                    "Texto reescrito via Groq LLM",
+                                    chave=candidata.apelido,
+                                    modelo=modelo_atual,
+                                    tom=tom,
+                                    traduzir=traduzir_para_ingles,
+                                )
                                 bloco_ok = txt_res
                                 break
                             if cod == 429:
+                                registrar_evento(
+                                    "reescritor",
+                                    "cota_429",
+                                    "LLM atingiu limite 429 — rotacionando chave",
+                                    nivel="WARNING",
+                                    chave=candidata.apelido,
+                                    modelo=modelo_atual,
+                                )
                                 if not self._chave_explicita:
                                     roteador.registrar_erro(
                                         candidata.id_chave,

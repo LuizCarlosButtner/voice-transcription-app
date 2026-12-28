@@ -9,6 +9,7 @@ import httpx
 
 from config import obter_configuracoes
 from providers.base import ProvedorBaseSTT
+from registrador_logs import registrar_evento
 from roteador_chaves_groq import ChaveGroqCandidata, redigir_segredos, roteador_chaves_groq
 
 URL_TRANSCRICAO_GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -323,6 +324,15 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                 if not self._chave_explicita:
                     roteador.registrar_sucesso(candidata.id_chave)
                 res["took_ms"] = int((time.time() - inicio) * 1000)
+                registrar_evento(
+                    "groq_stt",
+                    "sucesso",
+                    "Áudio transcrito via Groq STT",
+                    chave=candidata.apelido,
+                    arquivo=caminho.name,
+                    took_ms=res["took_ms"],
+                    caracteres=len(str(res.get("text") or "")),
+                )
                 return res
 
             motivo = str(res.get("error") or "Falha na API Groq")
@@ -334,6 +344,16 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
             if not invalida_esta:
                 todas_invalidas = False
 
+            registrar_evento(
+                "groq_stt",
+                "falha_chave",
+                "Falha na chave Groq STT — tentando próxima disponível",
+                nivel="WARNING",
+                chave=candidata.apelido,
+                codigo_http=int(res.get("codigo_http") or 0),
+                cota=cota_esta,
+                motivo=redigir_segredos(motivo)[:140],
+            )
             if not self._chave_explicita:
                 roteador.registrar_erro(
                     candidata.id_chave,

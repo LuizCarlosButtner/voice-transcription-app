@@ -402,6 +402,19 @@ class GerenciadorTranscricao:
                 if resultado.get("ok"):
                     provedor_efetivo = str(resultado.get("provider") or provedor.nome)
                     self._ultimo_provedor_utilizado = provedor_efetivo
+                    try:
+                        from registrador_logs import registrar_evento
+
+                        registrar_evento(
+                            "transcriber",
+                            "sucesso",
+                            "Transcrição concluída pelo provedor",
+                            provedor=provedor_efetivo,
+                            arquivo=Path(caminho_audio).name,
+                            took_ms=resultado.get("took_ms"),
+                        )
+                    except Exception:
+                        pass
                     return resultado
 
                 ultimo_erro_provedor = str(
@@ -411,6 +424,19 @@ class GerenciadorTranscricao:
                 if resultado.get("cota_esgotada"):
                     cooldown = float(resultado.get("cooldown_segundos") or 180.0)
                     self.registrar_cooldown(provedor.nome, segundos=cooldown)
+                    try:
+                        from registrador_logs import registrar_evento
+
+                        registrar_evento(
+                            "transcriber",
+                            "cooldown",
+                            "Provedor entrou em cooldown por cota esgotada",
+                            nivel="WARNING",
+                            provedor=provedor.nome,
+                            cooldown_s=int(cooldown),
+                        )
+                    except Exception:
+                        pass
                     break
 
                 if resultado.get("indisponivel"):

@@ -39,6 +39,7 @@ from floating_overlay import overlay_flutuante
 from history import gerenciador_historico
 from inserter import inseridor
 from protocolo_inicializacao import protocolo_inicializacao
+from registrador_logs import obter_caminho_arquivo_log, registrar_evento
 from roteador_chaves_groq import roteador_chaves_groq
 from transcriber import transcritor
 
@@ -457,6 +458,12 @@ class AplicativoBandejaVoz(rumps.App):
         )
         self.menu.add(
             rumps.MenuItem(
+                "📄 Abrir Logs do Aplicativo...",
+                callback=self.ao_abrir_logs_aplicativo,
+            )
+        )
+        self.menu.add(
+            rumps.MenuItem(
                 "Ver Documentação e Atalhos...",
                 callback=self.ao_abrir_documentacao,
             )
@@ -483,6 +490,7 @@ class AplicativoBandejaVoz(rumps.App):
             self.servico_ref.ao_concluir_transcricao = self.ao_concluir_transcricao_servico
             self.servico_ref.ao_exibir_toast = self.ao_exibir_toast_servico
             self.servico_ref.ao_ocultar_toast = self.ao_ocultar_toast_servico
+            self.servico_ref.ao_ocultar_toasts_por_tipo = overlay_flutuante.ocultar_toasts_por_tipo
             self.servico_ref.ao_solicitar_reinicio = self.ao_solicitar_reinicio_automatico
         registrar_observador_configuracoes(
             lambda _cfg: self.sincronizar_menu_com_configuracoes()
@@ -1232,6 +1240,14 @@ class AplicativoBandejaVoz(rumps.App):
     def ao_abrir_pasta_historico(self, _remetente) -> None:
         DIRETORIO_BASE_APP.mkdir(parents=True, exist_ok=True)
         subprocess.run(["open", str(DIRETORIO_BASE_APP)], check=False)
+
+    def ao_abrir_logs_aplicativo(self, _remetente) -> None:
+        """Abre o arquivo de log estruturado (`aplicativo.log`) no aplicativo padrão."""
+        caminho_log = obter_caminho_arquivo_log()
+        caminho_log.parent.mkdir(parents=True, exist_ok=True)
+        if not caminho_log.exists():
+            registrar_evento("bandeja", "abrir_logs", "Arquivo de log criado sob demanda")
+        subprocess.run(["open", str(caminho_log)], check=False)
 
     def ao_abrir_documentacao(self, _remetente) -> None:
         caminho_readme = Path(__file__).resolve().parent.parent / "README.md"

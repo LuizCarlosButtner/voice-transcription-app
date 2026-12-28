@@ -87,9 +87,25 @@ class InseridorTexto:
                     texto_formatado = " " + texto_formatado
 
             if metodo_normalizado in ("keystroke", "digitacao"):
-                return self._inserir_via_digitacao(texto_formatado)
+                ok_ins = self._inserir_via_digitacao(texto_formatado)
+            else:
+                ok_ins = self._inserir_via_area_transferencia(texto_formatado)
 
-            return self._inserir_via_area_transferencia(texto_formatado)
+            try:
+                from registrador_logs import registrar_evento
+
+                registrar_evento(
+                    "inserter",
+                    "inserir_texto",
+                    "Inserção de texto finalizada",
+                    nivel="INFO" if ok_ins else "WARNING",
+                    metodo=metodo_normalizado,
+                    caracteres=len(texto_formatado),
+                    ok=ok_ins,
+                )
+            except Exception:
+                pass
+            return ok_ins
 
     def _inserir_via_area_transferencia(self, texto: str) -> bool:
         """Cola o texto via área de transferência e restaura integralmente o valor anterior."""

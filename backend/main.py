@@ -50,6 +50,12 @@ from daemon import servico_voz
 from history import gerenciador_historico, validar_caminho_audio_seguro
 from protocolo_inicializacao import protocolo_inicializacao
 from recorder import obter_status_microfone_macos
+from registrador_logs import (
+    configurar_logging_aplicacao,
+    ler_ultimas_linhas_log,
+    limpar_arquivo_log,
+    registrar_evento,
+)
 from rewriter import reescritor
 from roteador_chaves_groq import redigir_segredos, roteador_chaves_groq
 from transcriber import transcritor
@@ -69,6 +75,9 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
         if _inicializado:
             return protocolo_inicializacao.obter_ultimo_relatorio()
 
+        configurar_logging_aplicacao()
+        registrar_evento("main", "boot", "Inicializando serviços do Voice Transcription App")
+
         relatorio = None
         try:
             relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
@@ -76,13 +85,37 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
                 recarregar_audio=True,
                 executar_teste_gravacao=True,
             )
+            registrar_evento(
+                "main",
+                "autoteste_boot",
+                "Protocolo de autoteste concluído",
+                nivel="INFO" if (relatorio or {}).get("ok") else "WARNING",
+                ok=(relatorio or {}).get("ok"),
+                duracao_ms=(relatorio or {}).get("duracao_ms"),
+                reparo_aplicado=(relatorio or {}).get("reparo_aplicado"),
+            )
         except Exception as erro:
-            print(f"[AVISO] Falha ao executar autoteste de inicialização: {erro}")
+            registrar_evento(
+                "main",
+                "autoteste_erro",
+                "Falha ao executar autoteste de inicialização",
+                nivel="ERROR",
+                incluir_traceback=True,
+                erro=redigir_segredos(str(erro)),
+            )
 
         try:
             servico_voz.iniciar_escuta()
+            registrar_evento("main", "escuta", "Escuta global de atalho inicializada")
         except Exception as erro:
-            print(f"[AVISO] Não foi possível iniciar escuta global de atalho: {erro}")
+            registrar_evento(
+                "main",
+                "escuta_erro",
+                "Não foi possível iniciar escuta global de atalho",
+                nivel="ERROR",
+                incluir_traceback=True,
+                erro=redigir_segredos(str(erro)),
+            )
 
         # Retenção automática opcional de áudios antigos já enviados (0 = nunca apagar)
         try:
@@ -157,6 +190,14 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
     """
     cabecalho_host = (requisicao.headers.get("host") or "").strip().lower()
     if cabecalho_host and cabecalho_host not in _hosts_locais_permitidos():
+        registrar_evento(
+            "seguranca",
+            "host_bloqueado",
+            "Requisição bloqueada por cabeçalho Host inválido (anti-DNS Rebinding)",
+            nivel="WARNING",
+            host=cabecalho_host,
+            caminho=requisicao.url.path,
+        )
         return JSONResponse(
             status_code=403,
             content={"detail": "Cabeçalho Host não autorizado pela política local (anti-DNS Rebinding)."},
@@ -164,6 +205,14 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
 
     sec_fetch_site = (requisicao.headers.get("sec-fetch-site") or "").strip().lower()
     if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        registrar_evento(
+            "seguranca",
+            "csrf_bloqueado",
+            "Requisição cross-site bloqueada (Sec-Fetch-Site)",
+            nivel="WARNING",
+            sec_fetch_site=sec_fetch_site,
+            caminho=requisicao.url.path,
+        )
         return JSONResponse(
             status_code=403,
             content={"detail": "Requisição cross-site bloqueada pela política de segurança local."},
@@ -173,6 +222,14 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
     origens_permitidas = _origens_locais_permitidas()
     origem_limpa = origem.strip().lower() if origem is not None else None
     if origem_limpa is not None and origem_limpa not in origens_permitidas:
+        registrar_evento(
+            "seguranca",
+            "origem_bloqueada",
+            "Origem externa ou cross-port bloqueada",
+            nivel="WARNING",
+            origin=origem_limpa,
+            caminho=requisicao.url.path,
+        )
         return JSONResponse(
             status_code=403,
             content={"detail": "Origem externa bloqueada pela política de segurança local."},
@@ -1163,6 +1220,29 @@ async def testar_estilo_toasts_rota(requisicao: Request) -> dict[str, Any]:
 
     threading.Thread(target=_demonstrar_toasts, name="DemoToastsThread", daemon=True).start()
     return {"ok": True, "toast_style": estilo}
+
+
+@app.get("/logs")
+def obter_logs_aplicacao(
+    limit: int = Query(200, ge=10, le=1000),
+    level: Optional[str] = Query(None, max_length=20),
+    module: Optional[str] = Query(None, max_length=64),
+    query: Optional[str] = Query(None, max_length=120),
+) -> dict[str, Any]:
+    """Retorna as linhas mais recentes do log estruturado `aplicativo.log` com redação garantida."""
+    return ler_ultimas_linhas_log(
+        limite=limit,
+        nivel=level,
+        modulo=module,
+        busca=query,
+    )
+
+
+@app.post("/logs/limpar")
+def limpar_logs_aplicacao() -> dict[str, Any]:
+    """Trunca com segurança o arquivo de log preservando permissão restrita 0600."""
+    ok = limpar_arquivo_log()
+    return {"ok": bool(ok)}
 
 
 @app.get("/audio/{id_registro}")

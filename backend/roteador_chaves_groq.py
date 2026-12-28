@@ -530,6 +530,23 @@ class RoteadorChavesGroq:
                 entrou_em_molho = True
 
             self._gravar_estado(estrutura)
+            if entrou_em_molho:
+                try:
+                    from registrador_logs import registrar_evento
+
+                    registrar_evento(
+                        "roteador_byok",
+                        "chave_molho",
+                        "Chave Groq colocada de molho",
+                        nivel="WARNING",
+                        id_chave=id_chave,
+                        nivel_molho=_int_seguro(reg.get("nivel_molho"), 0),
+                        molho_minutos=molho_minutos,
+                        codigo_http=codigo_http,
+                        motivo=reg["ultimo_erro_motivo"],
+                    )
+                except Exception:
+                    pass
             return {
                 "entrou_em_molho": entrou_em_molho,
                 "molho_minutos": molho_minutos,

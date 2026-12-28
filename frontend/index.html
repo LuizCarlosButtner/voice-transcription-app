@@ -606,6 +606,48 @@
             <p class="descricao-pagina">Aguardando leitura dos motores...</p>
           </div>
         </div>
+
+        <div class="painel-secao" id="secao-logs-aplicativo">
+          <div class="secao-cabecalho">
+            <div>
+              <h3>Logs do Aplicativo (Histórico e Erros)</h3>
+              <p class="descricao-pagina" id="logs-meta-arquivo">Carregando localização de aplicativo.log...</p>
+            </div>
+            <div class="acoes-cabecalho">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-atualizar-logs">Atualizar logs</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-copiar-logs">Copiar</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-limpar-logs">Limpar logs</button>
+            </div>
+          </div>
+
+          <div class="form-row-3 logs-filtros-linha">
+            <div class="form-group">
+              <label for="logs-filtro-nivel">Nível</label>
+              <select id="logs-filtro-nivel" class="form-select">
+                <option value="TODOS">Todos os níveis</option>
+                <option value="ERROR">Erros (ERROR)</option>
+                <option value="WARNING">Avisos (WARNING)</option>
+                <option value="INFO">Informações (INFO)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="logs-filtro-busca">Filtrar texto ou módulo</label>
+              <input type="search" id="logs-filtro-busca" class="form-input" placeholder="Ex.: groq_stt, streaming, toast...">
+            </div>
+            <div class="form-group">
+              <label for="logs-filtro-limite">Quantidade</label>
+              <select id="logs-filtro-limite" class="form-select">
+                <option value="100">Últimas 100 linhas</option>
+                <option value="250" selected>Últimas 250 linhas</option>
+                <option value="500">Últimas 500 linhas</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="console-logs" id="console-logs-app" role="region" aria-label="Console de logs do aplicativo" tabindex="0">
+            <p class="descricao-pagina">Clique em "Atualizar logs" ou abra esta aba para carregar os eventos.</p>
+          </div>
+        </div>
       </section>
 
       <!-- Aba 4: Preferências -->

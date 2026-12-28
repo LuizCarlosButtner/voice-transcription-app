@@ -651,6 +651,21 @@ class ProtocoloInicializacao:
             "reparo_aplicado": False,
             "etapas": etapas,
         }
+        try:
+            from registrador_logs import registrar_evento
+
+            falhas = [nome for nome, info in etapas.items() if not info.get("ok")]
+            registrar_evento(
+                "autoteste",
+                "bateria_10_etapas",
+                "Bateria de inicialização executada",
+                nivel="INFO" if ok_geral else "WARNING",
+                ok=ok_geral,
+                duracao_ms=duracao_ms,
+                falhas=",".join(falhas) if falhas else "nenhuma",
+            )
+        except Exception:
+            pass
         self._ultimo_relatorio = relatorio
         return relatorio
 

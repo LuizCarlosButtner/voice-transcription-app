@@ -1,10 +1,80 @@
 import json
+import logging
 import os
+import re
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# Silencia warnings de sintaxe shell (zshrc/zshenv) emitidos pelo python-dotenv
+logging.getLogger("dotenv.main").setLevel(logging.ERROR)
+logging.getLogger("dotenv").setLevel(logging.ERROR)
+
+_PADRAO_VAR_SHELL = re.compile(
+    r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$"
+)
+_trava_cache_arquivos_env = threading.Lock()
+_cache_arquivos_env: dict[str, tuple[int, int, dict[str, str]]] = {}
+
+
+def _ler_variaveis_arquivo_seguro(caminho: Path) -> dict[str, str]:
+    """
+    Lê variáveis de arquivos `.env` ou perfis shell (`.zshenv`/`.zshrc`) com cache por
+    `(mtime_ns, tamanho)`, sem emitir warnings de sintaxe shell no stderr.
+    """
+    try:
+        estat = caminho.stat()
+        assinatura = (int(estat.st_mtime_ns), int(estat.st_size))
+    except OSError:
+        return {}
+
+    chave_cache = str(caminho)
+    with _trava_cache_arquivos_env:
+        entrada = _cache_arquivos_env.get(chave_cache)
+        if entrada and entrada[0] == assinatura[0] and entrada[1] == assinatura[1]:
+            return entrada[2]
+
+    resultado: dict[str, str] = {}
+    eh_perfil_shell = caminho.name in (".zshenv", ".zshrc", ".zprofile", ".bash_profile", ".bashrc")
+    try:
+        if eh_perfil_shell:
+            texto = caminho.read_text(encoding="utf-8", errors="ignore")
+            for linha in texto.splitlines():
+                linha_limpa = linha.strip()
+                if not linha_limpa or linha_limpa.startswith("#"):
+                    continue
+                corresp = _PADRAO_VAR_SHELL.match(linha_limpa)
+                if not corresp:
+                    continue
+                nome_var = corresp.group(1).strip()
+                valor_bruto = corresp.group(2).strip()
+                # Remove comentário inline fora de aspas e depois aspas externas simples/duplas
+                if valor_bruto and valor_bruto[0] in ("'", '"'):
+                    aspas = valor_bruto[0]
+                    fim_aspas = valor_bruto.find(aspas, 1)
+                    if fim_aspas < 0:
+                        continue
+                    valor_final = valor_bruto[1:fim_aspas]
+                else:
+                    if " #" in valor_bruto:
+                        valor_bruto = valor_bruto.split(" #", 1)[0].strip()
+                    valor_final = valor_bruto
+                if valor_final:
+                    resultado[nome_var] = valor_final
+        else:
+            brutos = dotenv_values(caminho)
+            for k, v in brutos.items():
+                if isinstance(k, str) and isinstance(v, str) and v.strip():
+                    resultado[k.strip()] = v.strip()
+    except Exception:
+        return {}
+
+    with _trava_cache_arquivos_env:
+        _cache_arquivos_env[chave_cache] = (assinatura[0], assinatura[1], resultado)
+    return resultado
 
 # Diretórios e arquivos base de armazenamento local
 DIRETORIO_BASE_APP = Path.home() / ".voice-transcription"
@@ -511,21 +581,21 @@ def resolver_chave_api(nome_chave: str) -> Optional[str]:
 
     env_projeto = Path(__file__).resolve().parent.parent / ".env"
     if env_projeto.exists():
-        carregado = dotenv_values(env_projeto)
+        carregado = _ler_variaveis_arquivo_seguro(env_projeto)
         valor = carregado.get(nome_chave)
         if valor and valor.strip():
             return valor.strip()
 
     env_central = Path.home() / ".dsh" / ".env"
     if env_central.exists():
-        carregado = dotenv_values(env_central)
+        carregado = _ler_variaveis_arquivo_seguro(env_central)
         valor = carregado.get(nome_chave)
         if valor and valor.strip():
             return valor.strip()
 
     for arquivo_rc in (Path.home() / ".zshenv", Path.home() / ".zshrc"):
         if arquivo_rc.exists():
-            carregado = dotenv_values(arquivo_rc)
+            carregado = _ler_variaveis_arquivo_seguro(arquivo_rc)
             valor = carregado.get(nome_chave)
             if valor and valor.strip():
                 return valor.strip()
@@ -706,7 +776,7 @@ def resolver_multiplas_chaves_api(prefixo: str = "GROQ_API_KEY") -> list[tuple[s
     env_projeto = Path(__file__).resolve().parent.parent / ".env"
     if env_projeto.exists():
         try:
-            fontes.append(dict(dotenv_values(env_projeto)))
+            fontes.append(_ler_variaveis_arquivo_seguro(env_projeto))
         except Exception:
             pass
 
@@ -717,7 +787,7 @@ def resolver_multiplas_chaves_api(prefixo: str = "GROQ_API_KEY") -> list[tuple[s
     ):
         if arquivo_extra.exists():
             try:
-                fontes.append(dict(dotenv_values(arquivo_extra)))
+                fontes.append(_ler_variaveis_arquivo_seguro(arquivo_extra))
             except Exception:
                 pass
 
