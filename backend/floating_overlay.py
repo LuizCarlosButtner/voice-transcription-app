@@ -38,16 +38,54 @@ TAMANHO_PONTO_TOPO = 22.0
 TAMANHO_BOLHA_RECUPERACAO = 52.0
 DURACAO_PADRAO_BOLHA_SEGUNDOS = 40.0
 DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
-LARGURA_TOAST = 324.0
-ALTURA_TOAST = 56.0
-ALTURA_TOAST_COMPACTO = 44.0
+LARGURA_TOAST = 348.0
+ALTURA_TOAST = 62.0
+ALTURA_TOAST_COMPACTO = 46.0
 ESPACAMENTO_TOAST = 8.0
-MAX_TOASTS_VISIVEIS = 4
-ALTURA_PILHA_TOASTS = (MAX_TOASTS_VISIVEIS * (ALTURA_TOAST + ESPACAMENTO_TOAST)) + 8.0
+MAX_TOASTS_VISIVEIS = 5
+MAX_TOASTS_CAPACIDADE_MAXIMA = 8
+ALTURA_PILHA_TOASTS = (MAX_TOASTS_VISIVEIS * (ALTURA_TOAST + ESPACAMENTO_TOAST)) + 10.0
 DURACAO_PADRAO_TOAST_SEGUNDOS = 2.8
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
 INTERVALO_QUADRO_SEGUNDOS = 1.0 / 50.0
+
+
+def calcular_cor_progresso_toast(
+    progresso: float, tema: str = "semaforo"
+) -> tuple[float, float, float]:
+    """
+    Calcula a cor RGB normalizada (0.0..1.0) da barra de progresso no background dos toasts:
+    - Tema 'semaforo': Verde (0%..30%) -> Amarelo (30%..70%) -> Vermelho (70%..100%)
+    - Tema 'neutro': Prata/branco translúcido elegante.
+    """
+    p = _limitar_intervalo(float(progresso or 0.0), 0.0, 1.0)
+    if str(tema or "semaforo").strip().lower() == "neutro":
+        return (226.0 / 255.0, 232.0 / 255.0, 240.0 / 255.0)
+
+    verde = (16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0)
+    amarelo = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0)
+    vermelho = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
+
+    if p < 0.27:
+        return verde
+    if p <= 0.33:
+        t = (p - 0.27) / 0.06
+        return (
+            verde[0] + (amarelo[0] - verde[0]) * t,
+            verde[1] + (amarelo[1] - verde[1]) * t,
+            verde[2] + (amarelo[2] - verde[2]) * t,
+        )
+    if p < 0.67:
+        return amarelo
+    if p <= 0.73:
+        t = (p - 0.67) / 0.06
+        return (
+            amarelo[0] + (vermelho[0] - amarelo[0]) * t,
+            amarelo[1] + (vermelho[1] - amarelo[1]) * t,
+            amarelo[2] + (vermelho[2] - amarelo[2]) * t,
+        )
+    return vermelho
 
 
 def _executar_na_thread_principal(acao) -> None:
@@ -805,16 +843,16 @@ class VisaoOverlayBrilhoDifuso(NSView):
             Quartz.CGContextFillPath(contexto_cg)
             self._desenhar_icone_microfone(contexto_cg, pos_x + 39.0 * fator_escala, centro_y, opacidade_escala=opacidade_escala)
         else:
-            cx_spin = pos_x + 24.0 * fator_escala
+            cx_giratorio = pos_x + 24.0 * fator_escala
             ang_ini = -(tempo_decorrido * 4.4) % (2.0 * math.pi)
             ang_fim = ang_ini - (math.pi * 0.85)
             Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
             Quartz.CGContextSetLineWidth(contexto_cg, 1.8)
             Quartz.CGContextSetRGBStrokeColor(contexto_cg, 245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0, 0.24 * opacidade_escala)
-            Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, 7.5 * fator_escala, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, cx_giratorio, centro_y, 7.5 * fator_escala, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextStrokePath(contexto_cg)
             Quartz.CGContextSetRGBStrokeColor(contexto_cg, 251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.95 * opacidade_escala)
-            Quartz.CGContextAddArc(contexto_cg, cx_spin, centro_y, 7.5 * fator_escala, ang_ini, ang_fim, 1)
+            Quartz.CGContextAddArc(contexto_cg, cx_giratorio, centro_y, 7.5 * fator_escala, ang_ini, ang_fim, 1)
             Quartz.CGContextStrokePath(contexto_cg)
 
         self._desenhar_barras_onda_superwhisper(
@@ -1041,7 +1079,7 @@ class VisaoPontoStatusTopo(NSView):
 class VisaoBolhaRecuperacao(NSView):
     """
     Bolha circular interativa com contagem regressiva tipo pizza (360° -> 0°)
-    durante 20 segundos após cada transcrição e efeito de estouro tipo balão.
+    durante 40 segundos (configurável) após cada transcrição e efeito de estouro tipo balão.
     """
 
     def initWithFrame_(self, quadro):
@@ -1281,7 +1319,7 @@ class VisaoBolhaRecuperacao(NSView):
         )
         Quartz.CGContextFillPath(contexto_cg)
 
-        # Fatia de pizza regressiva no sentido horário (360° -> 0° em 20s)
+        # Fatia de pizza regressiva no sentido horário (360° -> 0° ao longo da duração configurada)
         fracao_restante = _limitar_intervalo(
             1.0 - ((agora - self._instante_inicio) / self._duracao_segundos),
             0.0,
@@ -1330,9 +1368,10 @@ class VisaoBolhaRecuperacao(NSView):
 
 class VisaoToastNotificacao(NSView):
     """
-    Pilha animada de toasts ('escadinha') no canto superior direito com efeito
-    gaveta (desliza da direita para a esquerda). Novos eventos empurram os
-    anteriores para baixo sem sobrescrevê-los; mesma `chave_grupo` atualiza no lugar.
+    Pilha animada de toasts ('prédio/escadinha') no canto superior direito com efeito
+    gaveta (entra da direita para a esquerda e sai deslizando de volta para a gaveta,
+    sem explosão). Suporta barra de progresso no background com semáforo
+    Verde (0-30%) -> Amarelo (30-70%) -> Vermelho (70-100%) e clique direto sem foco.
     """
 
     def initWithFrame_(self, quadro):
@@ -1342,15 +1381,84 @@ class VisaoToastNotificacao(NSView):
         self._itens: list[dict] = []
         self._proximo_id = 1
         self._estilo_forcado: Optional[str] = None
+        self._tema_cor_forcado: Optional[str] = None
+        self._max_visiveis_forcado: Optional[int] = None
+        self._barra_progresso_forcada: Optional[bool] = None
         self._espaco_cor = Quartz.CGColorSpaceCreateDeviceRGB()
         return self
 
     def isOpaque(self):
         return False
 
+    def acceptsFirstMouse_(self, _evento):
+        """Permite clicar no toast de recuperação sem ativar o app nem roubar foco do editor."""
+        return True
+
+    def mouseDown_(self, evento):
+        """Detecta clique em um toast clicável (ex.: recuperação 40s) e recolhe de volta na gaveta."""
+        if not self._itens:
+            return
+        try:
+            ponto = self.convertPoint_fromView_(evento.locationInWindow(), None)
+            px = float(ponto.x)
+            py = float(ponto.y)
+        except Exception:
+            return
+
+        estilo = self._obter_estilo_toast()
+        compacto = estilo == "compacto_minimal"
+        altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
+        margem = 4.0
+        limites = self.bounds()
+        largura_cartao = float(limites.size.width) - (margem * 2.0)
+        altura_total = float(limites.size.height)
+
+        for item in self._itens:
+            if item.get("saindo") or item.get("ao_clicar") is None:
+                continue
+            cartao_x = margem + float(item["deslocamento_x"])
+            cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
+            if (
+                cartao_x <= px <= (cartao_x + largura_cartao)
+                and cartao_y <= py <= (cartao_y + altura_cartao - 4.0)
+            ):
+                retorno = item.get("ao_clicar")
+                item["ao_clicar"] = None
+                item["persistente"] = False
+                item["saindo"] = True
+                item["instante_saida"] = time.monotonic()
+                self.setNeedsDisplay_(True)
+                if retorno is not None:
+                    threading.Thread(
+                        target=self._executar_clique_toast,
+                        args=(retorno,),
+                        name="CliqueToastRecuperacaoThread",
+                        daemon=True,
+                    ).start()
+                break
+
+    @objc.python_method
+    def _executar_clique_toast(self, retorno) -> None:
+        try:
+            retorno()
+        except Exception as erro:
+            print(f"[OVERLAY] Aviso ao executar ação de clique no toast: {erro}")
+
     @objc.python_method
     def definir_estilo(self, estilo: Optional[str]) -> None:
         self._estilo_forcado = str(estilo).strip().lower() if estilo else None
+        self.setNeedsDisplay_(True)
+
+    @objc.python_method
+    def definir_preferencias_progresso(
+        self,
+        tema_cor: Optional[str] = None,
+        barra_ativa: Optional[bool] = None,
+        max_visiveis: Optional[int] = None,
+    ) -> None:
+        self._tema_cor_forcado = str(tema_cor).strip().lower() if tema_cor else None
+        self._barra_progresso_forcada = barra_ativa
+        self._max_visiveis_forcado = max_visiveis
         self.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -1363,8 +1471,68 @@ class VisaoToastNotificacao(NSView):
             return "escadinha_gaveta"
 
     @objc.python_method
+    def _obter_tema_cor_progresso(self) -> str:
+        if self._tema_cor_forcado:
+            return self._tema_cor_forcado
+        try:
+            return str(getattr(obter_configuracoes(), "tema_cor_progresso_toast", "semaforo") or "semaforo")
+        except Exception:
+            return "semaforo"
+
+    @objc.python_method
+    def _barra_progresso_ativa(self) -> bool:
+        if self._barra_progresso_forcada is not None:
+            return bool(self._barra_progresso_forcada)
+        try:
+            return bool(getattr(obter_configuracoes(), "barra_progresso_toast_ativa", True))
+        except Exception:
+            return True
+
+    @objc.python_method
+    def _obter_max_visiveis(self) -> int:
+        if self._max_visiveis_forcado is not None:
+            return max(1, min(MAX_TOASTS_CAPACIDADE_MAXIMA, int(self._max_visiveis_forcado)))
+        try:
+            return max(
+                1,
+                min(
+                    MAX_TOASTS_CAPACIDADE_MAXIMA,
+                    int(getattr(obter_configuracoes(), "max_toasts_visiveis", MAX_TOASTS_VISIVEIS) or MAX_TOASTS_VISIVEIS),
+                ),
+            )
+        except Exception:
+            return MAX_TOASTS_VISIVEIS
+
+    @objc.python_method
     def quantidade_ativos(self) -> int:
         return sum(1 for item in self._itens if not item.get("saindo"))
+
+    @objc.python_method
+    def possui_item_clicavel(self) -> bool:
+        return any((not item.get("saindo")) and item.get("ao_clicar") is not None for item in self._itens)
+
+    @objc.python_method
+    def calcular_altura_necessaria(self) -> float:
+        estilo = self._obter_estilo_toast()
+        altura_cartao = ALTURA_TOAST_COMPACTO if estilo == "compacto_minimal" else ALTURA_TOAST
+        qtd = max(1, min(self._obter_max_visiveis(), len(self._itens)))
+        return float((qtd * (altura_cartao + ESPACAMENTO_TOAST)) + 10.0)
+
+    @objc.python_method
+    def _calcular_progresso_item(self, item: dict, agora: float) -> Optional[float]:
+        """Calcula o percentual [0.0..1.0] atual de preenchimento do background do toast."""
+        if item.get("progresso_fixo") is not None:
+            return _limitar_intervalo(float(item["progresso_fixo"]), 0.0, 1.0)
+        if item.get("progresso_automatico_tempo"):
+            dur = max(0.5, float(item.get("duracao_segundos") or DURACAO_PADRAO_TOAST_SEGUNDOS))
+            decorrido = max(0.0, agora - float(item.get("instante_inicio_progresso") or item["instante_criacao"]))
+            return _limitar_intervalo(decorrido / dur, 0.0, 1.0)
+        est = item.get("progresso_estimado_segundos")
+        if est is not None and float(est) > 0.0:
+            decorrido = max(0.0, agora - float(item.get("instante_inicio_progresso") or item["instante_criacao"]))
+            # Curva suave assintótica até 92% enquanto aguarda resposta da API
+            return _limitar_intervalo(0.92 * (1.0 - math.exp(-decorrido / max(0.8, float(est) * 0.55))), 0.04, 0.92)
+        return None
 
     @objc.python_method
     def exibir(
@@ -1375,6 +1543,11 @@ class VisaoToastNotificacao(NSView):
         duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
         persistente: bool = False,
         chave_grupo: Optional[str] = None,
+        progresso: Optional[float] = None,
+        progresso_automatico_tempo: bool = False,
+        progresso_estimado_segundos: Optional[float] = None,
+        ao_clicar=None,
+        rotulo_progresso: Optional[str] = None,
     ) -> None:
         agora = time.monotonic()
         estilo = self._obter_estilo_toast()
@@ -1382,9 +1555,10 @@ class VisaoToastNotificacao(NSView):
         titulo_limpo = str(titulo or "").strip()
         sub_limpo = str(subtitulo or "").strip()
         tipo_limpo = str(tipo or "info").strip().lower()
-        duracao_limpa = max(0.8, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
+        duracao_limpa = max(0.6, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
+        max_visiveis = self._obter_max_visiveis()
 
-        # Atualiza no lugar quando o mesmo grupo lógico já está ativo (ex.: progresso de fatias)
+        # Atualiza no lugar quando o mesmo grupo lógico já está ativo (sem reter estado residual)
         if chave:
             for item in self._itens:
                 if item.get("chave_grupo") == chave and not item.get("saindo"):
@@ -1394,6 +1568,28 @@ class VisaoToastNotificacao(NSView):
                     item["persistente"] = bool(persistente)
                     item["duracao_segundos"] = duracao_limpa
                     item["instante_criacao"] = agora
+                    if progresso is not None:
+                        item["progresso_fixo"] = _limitar_intervalo(float(progresso), 0.0, 1.0)
+                        item["progresso_automatico_tempo"] = False
+                        item["progresso_estimado_segundos"] = None
+                        item["progresso_suavizado"] = item["progresso_fixo"]
+                    elif progresso_automatico_tempo:
+                        item["progresso_fixo"] = None
+                        item["progresso_automatico_tempo"] = True
+                        item["progresso_estimado_segundos"] = None
+                        item["instante_inicio_progresso"] = agora
+                        item["progresso_suavizado"] = 0.0
+                    elif progresso_estimado_segundos is not None:
+                        item["progresso_fixo"] = None
+                        item["progresso_automatico_tempo"] = False
+                        item["progresso_estimado_segundos"] = float(progresso_estimado_segundos)
+                    else:
+                        item["progresso_fixo"] = None
+                        item["progresso_automatico_tempo"] = False
+                        item["progresso_estimado_segundos"] = None
+                        item["progresso_suavizado"] = 0.0
+                    item["ao_clicar"] = ao_clicar
+                    item["rotulo_progresso"] = str(rotulo_progresso).strip() if rotulo_progresso else ""
                     self.setNeedsDisplay_(True)
                     return
 
@@ -1406,9 +1602,16 @@ class VisaoToastNotificacao(NSView):
             "duracao_segundos": duracao_limpa,
             "persistente": bool(persistente),
             "instante_criacao": agora,
+            "instante_inicio_progresso": agora,
+            "progresso_fixo": _limitar_intervalo(float(progresso), 0.0, 1.0) if progresso is not None else None,
+            "progresso_automatico_tempo": bool(progresso_automatico_tempo),
+            "progresso_estimado_segundos": float(progresso_estimado_segundos) if progresso_estimado_segundos is not None else None,
+            "progresso_suavizado": float(progresso) if progresso is not None else 0.0,
+            "ao_clicar": ao_clicar,
+            "rotulo_progresso": str(rotulo_progresso).strip() if rotulo_progresso else "",
             "saindo": False,
             "instante_saida": 0.0,
-            "deslocamento_x": LARGURA_TOAST + 20.0,
+            "deslocamento_x": LARGURA_TOAST + 24.0,
             "deslocamento_y": 0.0,
         }
         self._proximo_id += 1
@@ -1416,11 +1619,11 @@ class VisaoToastNotificacao(NSView):
         if estilo == "unico_classico":
             self._itens = [novo_item]
         else:
-            # Novo toast entra no topo (índice 0); anteriores descem em escadinha!
+            # Novo toast sai da direita no topo (índice 0); anteriores descem empilhando em prédio
             self._itens.insert(0, novo_item)
             ativos = [it for it in self._itens if not it["saindo"]]
-            if len(ativos) > MAX_TOASTS_VISIVEIS:
-                for excedente in ativos[MAX_TOASTS_VISIVEIS:]:
+            if len(ativos) > max_visiveis:
+                for excedente in ativos[max_visiveis:]:
                     excedente["saindo"] = True
                     excedente["instante_saida"] = agora
 
@@ -1428,6 +1631,7 @@ class VisaoToastNotificacao(NSView):
 
     @objc.python_method
     def iniciar_saida(self, chave_grupo: Optional[str] = None) -> None:
+        """Recolhe um toast específico (ou todos) deslizando de volta para a gaveta (sem explosão)."""
         agora = time.monotonic()
         for item in self._itens:
             if item.get("saindo"):
@@ -1450,16 +1654,17 @@ class VisaoToastNotificacao(NSView):
 
         agora = time.monotonic()
         estilo = self._obter_estilo_toast()
-        altura_card = ALTURA_TOAST_COMPACTO if estilo == "compacto_minimal" else ALTURA_TOAST
-        passo_y = altura_card + ESPACAMENTO_TOAST
+        altura_cartao = ALTURA_TOAST_COMPACTO if estilo == "compacto_minimal" else ALTURA_TOAST
+        passo_y = altura_cartao + ESPACAMENTO_TOAST
 
         restantes: list[dict] = []
         indice_visivel = 0
         for item in self._itens:
             if item["saindo"]:
-                if (agora - item["instante_saida"]) >= 0.26:
+                if (agora - item["instante_saida"]) >= 0.28:
                     continue
-                item["deslocamento_x"] += ((LARGURA_TOAST + 30.0) - item["deslocamento_x"]) * 0.28
+                # Volta suavemente para dentro da gaveta pela direita (nunca explode)
+                item["deslocamento_x"] += ((LARGURA_TOAST + 36.0) - item["deslocamento_x"]) * 0.28
                 restantes.append(item)
                 continue
 
@@ -1469,14 +1674,24 @@ class VisaoToastNotificacao(NSView):
                 restantes.append(item)
                 continue
 
-            # Efeito gaveta suave da direita (x=+320) para a posição final (x=0)
-            item["deslocamento_x"] *= 0.72
-            if abs(item["deslocamento_x"]) < 0.6:
+            # Efeito gaveta suave da direita (x=+372) para posição final (x=0)
+            item["deslocamento_x"] *= 0.70
+            if abs(item["deslocamento_x"]) < 0.5:
                 item["deslocamento_x"] = 0.0
 
-            # Escadinha suave: empurra itens antigos para baixo
+            # Empilhamento em prédio: empurra toasts antigos suavemente para baixo
             alvo_y = float(indice_visivel * passo_y)
             item["deslocamento_y"] += (alvo_y - item["deslocamento_y"]) * 0.24
+
+            # Suavização do percentual de preenchimento do background
+            alvo_prog = self._calcular_progresso_item(item, agora)
+            if alvo_prog is not None:
+                atual_p = float(item.get("progresso_suavizado", 0.0))
+                if abs(alvo_prog - atual_p) < 0.004 or item.get("progresso_fixo") is not None:
+                    item["progresso_suavizado"] = alvo_prog
+                else:
+                    item["progresso_suavizado"] = atual_p + (alvo_prog - atual_p) * 0.25
+
             indice_visivel += 1
             restantes.append(item)
 
@@ -1510,26 +1725,115 @@ class VisaoToastNotificacao(NSView):
             ang_ini = -(tempo * 5.0) % (2.0 * math.pi)
             ang_fim = ang_ini - math.pi * 1.15
             Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
-            Quartz.CGContextSetLineWidth(contexto_cg, 1.9)
-            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.22 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.0, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextSetLineWidth(contexto_cg, 2.0)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.24 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextStrokePath(contexto_cg)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.96 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.2, ang_ini, ang_fim, 1)
+            Quartz.CGContextStrokePath(contexto_cg)
+        elif tipo == "recuperacao":
+            # Ícone de prancheta nítido indicando clique para copiar/colar
             Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 7.0, ang_ini, ang_fim, 1)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.35)
+            Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+            Quartz.CGContextSetLineJoin(contexto_cg, Quartz.kCGLineJoinRound)
+            caixa = Quartz.CGPathCreateWithRoundedRect(
+                Quartz.CGRectMake(centro_x - 5.2, centro_y - 6.0, 10.4, 12.0),
+                2.0, 2.0, None,
+            )
+            Quartz.CGContextAddPath(contexto_cg, caixa)
+            Quartz.CGContextStrokePath(contexto_cg)
+            Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 2.4, centro_y + 6.2)
+            Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 2.4, centro_y + 6.2)
+            Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 2.6, centro_y + 1.0)
+            Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 2.6, centro_y + 1.0)
+            Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 2.6, centro_y - 2.2)
+            Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 1.8, centro_y - 2.2)
             Quartz.CGContextStrokePath(contexto_cg)
         elif tipo == "sucesso":
-            Quartz.CGContextSetRGBFillColor(contexto_cg, 16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.0, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0, 0.24 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 8.5, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0, 0.98 * opacidade)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.9)
+            Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+            Quartz.CGContextSetLineJoin(contexto_cg, Quartz.kCGLineJoinRound)
+            Quartz.CGContextMoveToPoint(contexto_cg, centro_x - 3.6, centro_y - 0.2)
+            Quartz.CGContextAddLineToPoint(contexto_cg, centro_x - 1.0, centro_y - 2.8)
+            Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 4.0, centro_y + 2.8)
+            Quartz.CGContextStrokePath(contexto_cg)
         elif tipo in ("aviso", "erro"):
             r, g, b = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) if tipo == "aviso" else (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
             Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.95 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.0, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 6.5, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
         else:
             Quartz.CGContextSetRGBFillColor(contexto_cg, 1.0, 1.0, 1.0, 0.85 * opacidade)
-            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 5.0, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextAddArc(contexto_cg, centro_x, centro_y, 5.2, 0.0, 2.0 * math.pi, 0)
             Quartz.CGContextFillPath(contexto_cg)
+        Quartz.CGContextRestoreGState(contexto_cg)
+
+    @objc.python_method
+    def _desenhar_preenchimento_progresso(
+        self,
+        contexto_cg,
+        cartao_x: float,
+        cartao_y: float,
+        largura_cartao: float,
+        altura_util: float,
+        raio: float,
+        progresso: float,
+        cor_rgb: tuple[float, float, float],
+        opacidade: float,
+    ) -> None:
+        """Preenche o próprio background do toast como barra de progresso percentual com brilho na ponta."""
+        p = _limitar_intervalo(progresso, 0.0, 1.0)
+        if p <= 0.005:
+            return
+        largura_preenchimento = largura_cartao * p
+        r, g, b = cor_rgb
+
+        Quartz.CGContextSaveGState(contexto_cg)
+        caminho_clip = Quartz.CGPathCreateWithRoundedRect(
+            Quartz.CGRectMake(cartao_x, cartao_y, largura_cartao, altura_util),
+            raio, raio, None,
+        )
+        Quartz.CGContextAddPath(contexto_cg, caminho_clip)
+        Quartz.CGContextClip(contexto_cg)
+
+        # 1. Gradiente suave preenchendo o background da esquerda para a direita
+        cores = [
+            Quartz.CGColorCreate(self._espaco_cor, (r, g, b, 0.24 * opacidade)),
+            Quartz.CGColorCreate(self._espaco_cor, (r, g, b, 0.44 * opacidade)),
+        ]
+        gradiente = Quartz.CGGradientCreateWithColors(self._espaco_cor, cores, [0.0, 1.0])
+        if gradiente is not None:
+            Quartz.CGContextSaveGState(contexto_cg)
+            Quartz.CGContextClipToRect(
+                contexto_cg, Quartz.CGRectMake(cartao_x, cartao_y, largura_preenchimento, altura_util)
+            )
+            Quartz.CGContextDrawLinearGradient(
+                contexto_cg,
+                gradiente,
+                Quartz.CGPointMake(cartao_x, cartao_y),
+                Quartz.CGPointMake(cartao_x + max(2.0, largura_preenchimento), cartao_y),
+                0,
+            )
+            Quartz.CGContextRestoreGState(contexto_cg)
+
+        # 2. Linha luminosa sutil na fronteira de avanço
+        if 0.02 < p < 0.99:
+            Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.85 * opacidade)
+            Quartz.CGContextFillRect(
+                contexto_cg, Quartz.CGRectMake(cartao_x + largura_preenchimento - 1.8, cartao_y, 1.8, altura_util)
+            )
+
+        # 3. Micro-barra saturada de 3px na base reforçando leitura do percentual
+        Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.94 * opacidade)
+        Quartz.CGContextFillRect(
+            contexto_cg, Quartz.CGRectMake(cartao_x, cartao_y, largura_preenchimento, 3.0)
+        )
         Quartz.CGContextRestoreGState(contexto_cg)
 
     def drawRect_(self, _retangulo_sujo):
@@ -1544,60 +1848,117 @@ class VisaoToastNotificacao(NSView):
 
         agora = time.monotonic()
         estilo = self._obter_estilo_toast()
+        tema_cor = self._obter_tema_cor_progresso()
+        mostrar_progresso = self._barra_progresso_ativa()
         compacto = estilo == "compacto_minimal"
-        altura_card = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
+        altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
+        altura_util = altura_cartao - 4.0
         margem = 4.0
-        largura_card = float(limites.size.width) - (margem * 2.0)
+        largura_cartao = float(limites.size.width) - (margem * 2.0)
         altura_total = float(limites.size.height)
 
-        # Desenha de baixo para cima para que o toast mais novo fique sempre por cima
+        # Desenha de baixo para cima para que o toast mais novo fique sempre por cima no prédio
         for item in reversed(self._itens):
             decorrido = max(0.0, agora - item["instante_criacao"])
             if item["saindo"]:
-                opacidade = max(0.0, 1.0 - ((agora - item["instante_saida"]) / 0.24))
+                opacidade = max(0.0, 1.0 - ((agora - item["instante_saida"]) / 0.25))
             else:
-                opacidade = _limitar_intervalo(decorrido / 0.16, 0.25, 1.0)
+                opacidade = _limitar_intervalo(decorrido / 0.14, 0.28, 1.0)
             if opacidade <= 0.02:
                 continue
 
-            card_x = margem + float(item["deslocamento_x"])
-            card_y = altura_total - altura_card - margem - float(item["deslocamento_y"])
-            raio = 16.0 if compacto else 12.0
+            cartao_x = margem + float(item["deslocamento_x"])
+            cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
+            raio = 16.0 if compacto else 13.0
+
+            progresso_atual = self._calcular_progresso_item(item, agora) if mostrar_progresso else None
+            if progresso_atual is not None:
+                progresso_visual = float(item.get("progresso_suavizado", progresso_atual))
+                if item.get("tipo") == "sucesso" and progresso_visual >= 0.99:
+                    cor_prog = (16.0 / 255.0, 185.0 / 255.0, 129.0 / 255.0)
+                else:
+                    cor_prog = calcular_cor_progresso_toast(progresso_visual, tema=tema_cor)
+            else:
+                progresso_visual = None
+                cor_prog = None
 
             Quartz.CGContextSaveGState(contexto_cg)
             Quartz.CGContextSetAllowsAntialiasing(contexto_cg, True)
-            caminho_card = Quartz.CGPathCreateWithRoundedRect(
-                Quartz.CGRectMake(card_x, card_y, largura_card, altura_card - 4.0),
+
+            # Base vidro escuro fosco
+            caminho_cartao = Quartz.CGPathCreateWithRoundedRect(
+                Quartz.CGRectMake(cartao_x, cartao_y, largura_cartao, altura_util),
                 raio, raio, None,
             )
-            Quartz.CGContextAddPath(contexto_cg, caminho_card)
+            Quartz.CGContextAddPath(contexto_cg, caminho_cartao)
             Quartz.CGContextSetRGBFillColor(
-                contexto_cg, 14.0 / 255.0, 16.0 / 255.0, 22.0 / 255.0, 0.93 * opacidade
+                contexto_cg, 15.0 / 255.0, 18.0 / 255.0, 26.0 / 255.0, 0.93 * opacidade
             )
             Quartz.CGContextFillPath(contexto_cg)
 
+            # Background preenchido como barra de progresso percentual (Verde -> Amarelo -> Vermelho)
+            if progresso_visual is not None and cor_prog is not None:
+                self._desenhar_preenchimento_progresso(
+                    contexto_cg,
+                    cartao_x=cartao_x,
+                    cartao_y=cartao_y,
+                    largura_cartao=largura_cartao,
+                    altura_util=altura_util,
+                    raio=raio,
+                    progresso=progresso_visual,
+                    cor_rgb=cor_prog,
+                    opacidade=opacidade,
+                )
+
+            # Borda especular translúcida (tingida suavemente pela cor ativa quando em progresso)
             caminho_borda = Quartz.CGPathCreateWithRoundedRect(
-                Quartz.CGRectMake(card_x + 0.5, card_y + 0.5, largura_card - 1.0, altura_card - 5.0),
+                Quartz.CGRectMake(cartao_x + 0.5, cartao_y + 0.5, largura_cartao - 1.0, altura_util - 1.0),
                 raio, raio, None,
             )
             Quartz.CGContextAddPath(contexto_cg, caminho_borda)
-            Quartz.CGContextSetLineWidth(contexto_cg, 1.0)
-            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.16 * opacidade)
+            Quartz.CGContextSetLineWidth(contexto_cg, 1.05)
+            if cor_prog is not None:
+                Quartz.CGContextSetRGBStrokeColor(
+                    contexto_cg, cor_prog[0], cor_prog[1], cor_prog[2], 0.42 * opacidade
+                )
+            else:
+                Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.16 * opacidade)
+            Quartz.CGContextStrokePath(contexto_cg)
+
+            # Brilho hairline no topo do vidro
+            Quartz.CGContextMoveToPoint(contexto_cg, cartao_x + raio, cartao_y + altura_util - 1.0)
+            Quartz.CGContextAddLineToPoint(contexto_cg, cartao_x + largura_cartao - raio, cartao_y + altura_util - 1.0)
+            Quartz.CGContextSetLineWidth(contexto_cg, 0.8)
+            Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.18 * opacidade)
             Quartz.CGContextStrokePath(contexto_cg)
             Quartz.CGContextRestoreGState(contexto_cg)
 
             self._desenhar_icone_item(
                 contexto_cg,
                 item["tipo"],
-                centro_x=card_x + 22.0,
-                centro_y=card_y + (altura_card - 4.0) * 0.5,
+                centro_x=cartao_x + 23.0,
+                centro_y=cartao_y + altura_util * 0.5,
                 tempo=decorrido,
                 opacidade=opacidade,
             )
 
+            # Etiqueta tabular à direita (% ou tempo restante) garantindo leitura além da cor
+            rotulo_direita = ""
+            if item.get("rotulo_progresso"):
+                rotulo_direita = item["rotulo_progresso"]
+            elif progresso_visual is not None:
+                pct = int(round(progresso_visual * 100.0))
+                if item.get("progresso_automatico_tempo"):
+                    restante_s = max(0, int(math.ceil(item["duracao_segundos"] * (1.0 - progresso_visual))))
+                    rotulo_direita = f"{pct}% · {restante_s}s"
+                else:
+                    rotulo_direita = f"{pct}%"
+
+            largura_etiqueta = 64.0 if rotulo_direita else 0.0
+
             try:
-                cor_titulo = NSColor.colorWithCalibratedWhite_alpha_(0.98, opacidade)
-                fonte_titulo = AppKit.NSFont.systemFontOfSize_weight_(12.0 if compacto else 12.5, 0.4)
+                cor_titulo = NSColor.colorWithCalibratedWhite_alpha_(0.99, opacidade)
+                fonte_titulo = AppKit.NSFont.systemFontOfSize_weight_(12.0 if compacto else 12.6, 0.45)
                 texto_titulo = AppKit.NSAttributedString.alloc().initWithString_attributes_(
                     item["titulo"],
                     {
@@ -1605,11 +1966,11 @@ class VisaoToastNotificacao(NSView):
                         AppKit.NSForegroundColorAttributeName: cor_titulo,
                     },
                 )
-                largura_texto = largura_card - 52.0
+                largura_texto = max(60.0, largura_cartao - 52.0 - largura_etiqueta)
                 if item["subtitulo"] and not compacto:
-                    texto_titulo.drawInRect_(NSMakeRect(card_x + 40.0, card_y + 22.0, largura_texto, 18.0))
-                    cor_sub = NSColor.colorWithCalibratedWhite_alpha_(0.72, opacidade)
-                    fonte_sub = AppKit.NSFont.systemFontOfSize_weight_(10.5, 0.0)
+                    texto_titulo.drawInRect_(NSMakeRect(cartao_x + 42.0, cartao_y + 27.0, largura_texto, 18.0))
+                    cor_sub = NSColor.colorWithCalibratedWhite_alpha_(0.78, opacidade)
+                    fonte_sub = AppKit.NSFont.systemFontOfSize_weight_(10.6, 0.0)
                     sub_cortado = (
                         item["subtitulo"][:42] + "..."
                         if len(item["subtitulo"]) > 45
@@ -1622,18 +1983,39 @@ class VisaoToastNotificacao(NSView):
                             AppKit.NSForegroundColorAttributeName: cor_sub,
                         },
                     )
-                    texto_sub.drawInRect_(NSMakeRect(card_x + 40.0, card_y + 6.0, largura_texto, 15.0))
+                    texto_sub.drawInRect_(NSMakeRect(cartao_x + 42.0, cartao_y + 9.0, largura_texto, 15.0))
                 else:
-                    y_txt = card_y + ((altura_card - 22.0) * 0.5)
+                    y_txt = cartao_y + ((altura_util - 18.0) * 0.5)
                     resumo = f"{item['titulo']} · {item['subtitulo']}" if (compacto and item["subtitulo"]) else item["titulo"]
                     texto_compacto = AppKit.NSAttributedString.alloc().initWithString_attributes_(
-                        resumo[:46],
+                        resumo[:44],
                         {
                             AppKit.NSFontAttributeName: fonte_titulo,
                             AppKit.NSForegroundColorAttributeName: cor_titulo,
                         },
                     )
-                    texto_compacto.drawInRect_(NSMakeRect(card_x + 40.0, y_txt, largura_texto, 18.0))
+                    texto_compacto.drawInRect_(NSMakeRect(cartao_x + 42.0, y_txt, largura_texto, 18.0))
+
+                if rotulo_direita:
+                    fonte_num = (
+                        AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(10.8, 0.5)
+                        if hasattr(AppKit.NSFont, "monospacedDigitSystemFontOfSize_weight_")
+                        else AppKit.NSFont.systemFontOfSize_weight_(10.8, 0.5)
+                    )
+                    estilo_p = AppKit.NSMutableParagraphStyle.alloc().init()
+                    estilo_p.setAlignment_(AppKit.NSTextAlignmentRight)
+                    texto_etiqueta = AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                        rotulo_direita,
+                        {
+                            AppKit.NSFontAttributeName: fonte_num,
+                            AppKit.NSForegroundColorAttributeName: NSColor.colorWithCalibratedWhite_alpha_(0.95, opacidade),
+                            AppKit.NSParagraphStyleAttributeName: estilo_p,
+                        },
+                    )
+                    y_etiqueta = cartao_y + ((altura_util - 16.0) * 0.5)
+                    texto_etiqueta.drawInRect_(
+                        NSMakeRect(cartao_x + largura_cartao - largura_etiqueta - 10.0, y_etiqueta, largura_etiqueta, 16.0)
+                    )
             except Exception:
                 pass
 
@@ -1832,6 +2214,17 @@ class OverlayFlutuanteNativo:
         except Exception as erro:
             print(f"[OVERLAY] Falha ao inicializar painel difuso: {erro}")
 
+    def _sincronizar_geometria_e_clique_toast(self) -> None:
+        """Ajusta altura dinâmica do painel de toasts e habilita clique apenas quando há item clicável."""
+        if self._painel_toast is None or self._visao_toast is None:
+            return
+        altura_dinamica = self._visao_toast.calcular_altura_necessaria()
+        quadro_toast = _obter_quadro_toast(LARGURA_TOAST, altura_dinamica)
+        self._painel_toast.setFrame_display_(quadro_toast, False)
+        self._visao_toast.setFrame_(NSMakeRect(0.0, 0.0, LARGURA_TOAST, altura_dinamica))
+        tem_clicavel = self._visao_toast.possui_item_clicavel()
+        self._painel_toast.setIgnoresMouseEvents_(not tem_clicavel)
+
     def _reposicionar_painel_se_necessario(self) -> None:
         """Mantém os painéis posicionados na tela ativa caso o monitor/Space mude."""
         if self._painel is not None:
@@ -1844,8 +2237,7 @@ class OverlayFlutuanteNativo:
             quadro_topo = _obter_quadro_ponto_topo(TAMANHO_PONTO_TOPO)
             self._painel_topo.setFrame_display_(quadro_topo, False)
         if self._painel_toast is not None:
-            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS)
-            self._painel_toast.setFrame_display_(quadro_toast, False)
+            self._sincronizar_geometria_e_clique_toast()
         if self._painel_bolha is not None:
             quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
             self._painel_bolha.setFrame_display_(quadro_bolha, False)
@@ -1904,10 +2296,10 @@ class OverlayFlutuanteNativo:
                         )
 
                 if reafirmar and self._toast_visivel and toast_ativo and self._painel_toast is not None:
-                    self._painel_toast.setFrame_display_(
-                        _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS), False
-                    )
+                    self._sincronizar_geometria_e_clique_toast()
                     self._painel_toast.orderFrontRegardless()
+                elif self._toast_visivel and toast_ativo and self._painel_toast is not None and self._visao_toast is not None:
+                    self._painel_toast.setIgnoresMouseEvents_(not self._visao_toast.possui_item_clicavel())
 
                 if reafirmar and self._bolha_visivel and bolha_ativa and self._painel_bolha is not None:
                     quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)
@@ -1925,6 +2317,7 @@ class OverlayFlutuanteNativo:
                         )
 
                 if not toast_ativo and self._toast_visivel and self._painel_toast is not None:
+                    self._painel_toast.setIgnoresMouseEvents_(True)
                     self._painel_toast.orderOut_(None)
                     self._toast_visivel = False
 
@@ -2044,20 +2437,19 @@ class OverlayFlutuanteNativo:
         def _aplicar() -> None:
             self._garantir_painel_na_thread_principal()
             if self._visao is not None:
-                self._visao.definir_estilo(None)
-                if estilo:
-                    self._visao.setNeedsDisplay_(True)
+                self._visao.definir_estilo(estilo or None)
+                self._visao.setNeedsDisplay_(True)
 
         _executar_na_thread_principal(_aplicar)
 
     def definir_estilo_toast(self, estilo: str) -> None:
-        """Atualiza imediatamente o estilo de empilhamento dos toasts."""
+        """Atualiza imediatamente o estilo de empilhamento dos toasts e reajusta a altura do painel."""
         def _aplicar() -> None:
             self._garantir_painel_na_thread_principal()
             if self._visao_toast is not None:
-                self._visao_toast.definir_estilo(None)
-                if estilo:
-                    self._visao_toast.setNeedsDisplay_(True)
+                self._visao_toast.definir_estilo(estilo or None)
+                self._sincronizar_geometria_e_clique_toast()
+                self._visao_toast.setNeedsDisplay_(True)
 
         _executar_na_thread_principal(_aplicar)
 
@@ -2069,8 +2461,13 @@ class OverlayFlutuanteNativo:
         duracao_segundos: float = DURACAO_PADRAO_TOAST_SEGUNDOS,
         persistente: bool = False,
         chave_grupo: Optional[str] = None,
+        progresso: Optional[float] = None,
+        progresso_automatico_tempo: bool = False,
+        progresso_estimado_segundos: Optional[float] = None,
+        ao_clicar=None,
+        rotulo_progresso: Optional[str] = None,
     ) -> None:
-        """Exibe pop-up toast em pilha ('escadinha') com efeito gaveta no canto superior direito."""
+        """Exibe pop-up toast em pilha ('prédio/escadinha') com efeito gaveta e barra de progresso."""
         if not (titulo or "").strip():
             return
         self.iniciar()
@@ -2079,9 +2476,6 @@ class OverlayFlutuanteNativo:
             self._garantir_painel_na_thread_principal()
             if self._painel_toast is None or self._visao_toast is None:
                 return
-            self._painel_toast.setFrame_display_(
-                _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS), False
-            )
             self._visao_toast.exibir(
                 titulo=titulo,
                 subtitulo=subtitulo,
@@ -2089,7 +2483,13 @@ class OverlayFlutuanteNativo:
                 duracao_segundos=duracao_segundos,
                 persistente=persistente,
                 chave_grupo=chave_grupo,
+                progresso=progresso,
+                progresso_automatico_tempo=progresso_automatico_tempo,
+                progresso_estimado_segundos=progresso_estimado_segundos,
+                ao_clicar=ao_clicar,
+                rotulo_progresso=rotulo_progresso,
             )
+            self._sincronizar_geometria_e_clique_toast()
             self._painel_toast.orderFrontRegardless()
             self._toast_visivel = True
             self._evento_atividade.set()
@@ -2112,7 +2512,7 @@ class OverlayFlutuanteNativo:
         duracao_segundos: float = DURACAO_PADRAO_BOLHA_SEGUNDOS,
         ao_clicar=None,
     ) -> None:
-        """Exibe a bolha regressiva de 20s no canto superior direito da tela ativa."""
+        """Exibe a bolha regressiva de 40s (configurável) no canto superior direito da tela ativa."""
         if not (texto or "").strip():
             return
         self.iniciar()

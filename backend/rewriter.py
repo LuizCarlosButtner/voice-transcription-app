@@ -5,7 +5,8 @@ from typing import Any, Optional
 
 import httpx
 
-from config import obter_chave_groq, obter_configuracoes
+from config import obter_configuracoes
+from roteador_chaves_groq import ChaveGroqCandidata, redigir_segredos, roteador_chaves_groq
 
 URL_CHAT_GROQ = "https://api.groq.com/openai/v1/chat/completions"
 MODELO_CONTINGENCIA_GROQ = "llama-3.3-70b-versatile"
@@ -63,13 +64,26 @@ REGRAS CRÍTICAS:
 
 
 class ReescritorTexto:
-    """Aplica pontuação, estilo de tom e tradução opcional via modelo LLM na Groq."""
+    """Aplica pontuação, estilo de tom e tradução opcional via modelo LLM na Groq com roteamento BYOK."""
 
-    def __init__(self, chave_api: Optional[str] = None) -> None:
+    def __init__(self, chave_api: Optional[str] = None, roteador_chaves=None) -> None:
         self._chave_explicita = chave_api
+        self._roteador_explicito = roteador_chaves
 
-    def _obter_chave(self) -> Optional[str]:
-        return self._chave_explicita or obter_chave_groq()
+    def _obter_candidatas(self) -> list[ChaveGroqCandidata]:
+        if self._chave_explicita:
+            return [
+                ChaveGroqCandidata(
+                    id_chave="explicita",
+                    apelido="Chave Explícita",
+                    chave_api=self._chave_explicita,
+                    origem="ambiente",
+                    prioridade=0,
+                    ativa=True,
+                )
+            ]
+        roteador = self._roteador_explicito or roteador_chaves_groq
+        return roteador.obter_chaves_candidatas()
 
     def _dividir_texto_em_blocos(self, texto: str, limite: int = TAMANHO_BLOCO_REESCRITA) -> list[str]:
         """Divide textos longos respeitando parágrafos e frases para não truncar saídas."""
@@ -127,7 +141,7 @@ class ReescritorTexto:
             json=carga_requisicao,
         )
         if resposta.status_code != 200:
-            return resposta.status_code, None, resposta.text[:200]
+            return resposta.status_code, None, redigir_segredos(resposta.text[:200])
         dados_resposta = resposta.json()
         texto_transformado = (
             dados_resposta["choices"][0]["message"]["content"].strip()
@@ -146,8 +160,9 @@ class ReescritorTexto:
         tom: Optional[str] = None,
         correcao_gramatical: Optional[bool] = None,
         traduzir_para_ingles: Optional[bool] = None,
+        tempo_limite_segundos: Optional[float] = None,
     ) -> dict[str, Any]:
-        """Processa o texto bruto em blocos seguros com timeout estendido e contingência de modelo."""
+        """Processa o texto bruto em blocos seguros rotacionando chaves Groq BYOK em caso de erro."""
         inicio = time.time()
         if not texto_bruto or not texto_bruto.strip():
             return {
@@ -189,8 +204,8 @@ class ReescritorTexto:
                 "warning": None,
             }
 
-        chave_api = self._obter_chave()
-        if not chave_api:
+        candidatas = self._obter_candidatas()
+        if not candidatas:
             return {
                 "ok": True,
                 "text": texto_bruto.strip(),
@@ -199,25 +214,8 @@ class ReescritorTexto:
                 "translated": False,
                 "took_ms": 0,
                 "fallback_used": True,
-                "warning": "GROQ_API_KEY ausente para reescrita; mantido texto bruto",
+                "warning": "Nenhuma chave Groq disponível para reescrita (ausente ou em molho); mantido texto bruto",
             }
-
-        try:
-            from transcriber import transcritor
-
-            if transcritor.provedor_em_cooldown("groq"):
-                return {
-                    "ok": True,
-                    "text": texto_bruto.strip(),
-                    "tone": tom_selecionado,
-                    "grammar_fixed": False,
-                    "translated": False,
-                    "took_ms": 0,
-                    "fallback_used": True,
-                    "warning": "Groq em cooldown de cota; mantido texto bruto sem atraso",
-                }
-        except Exception:
-            pass
 
         if deve_traduzir:
             instrucao_sistema = INSTRUCOES_TRADUCAO_INGLES.get(
@@ -233,34 +231,83 @@ class ReescritorTexto:
             modelos_tentativa.append(MODELO_CONTINGENCIA_GROQ)
 
         blocos = self._dividir_texto_em_blocos(texto_bruto.strip())
+        timeout_efetivo = float(tempo_limite_segundos or TEMPO_LIMITE_REESCRITA_SEGUNDOS)
+        roteador = self._roteador_explicito or roteador_chaves_groq
 
         try:
-            async with httpx.AsyncClient(timeout=TEMPO_LIMITE_REESCRITA_SEGUNDOS) as cliente:
+            async with httpx.AsyncClient(timeout=timeout_efetivo) as cliente:
                 partes_reescritas: list[str] = []
                 ultimo_codigo = 0
                 for bloco in blocos:
                     bloco_ok = None
-                    for modelo_atual in modelos_tentativa:
-                        cod, txt_res, _det = await self._consultar_modelo_groq(
-                            cliente,
-                            chave_api,
-                            modelo_atual,
-                            instrucao_sistema,
-                            bloco,
-                        )
-                        ultimo_codigo = cod
-                        if cod == 200 and txt_res:
-                            bloco_ok = txt_res
-                            break
-                        if cod == 429:
+                    # Reconsulta chaves saudáveis a cada bloco para nunca insistir em chave recém-colocada em molho
+                    candidatas_bloco = self._obter_candidatas()
+                    if not candidatas_bloco:
+                        break
+                    for candidata in candidatas_bloco:
+                        for modelo_atual in modelos_tentativa:
                             try:
-                                from transcriber import transcritor
+                                cod, txt_res, det = await self._consultar_modelo_groq(
+                                    cliente,
+                                    candidata.chave_api,
+                                    modelo_atual,
+                                    instrucao_sistema,
+                                    bloco,
+                                )
+                            except (httpx.TimeoutException, httpx.ConnectError) as erro_rede:
+                                ultimo_codigo = 0
+                                if not self._chave_explicita:
+                                    roteador.registrar_erro(
+                                        candidata.id_chave,
+                                        motivo=f"LLM rede ({type(erro_rede).__name__}) em '{candidata.apelido}'",
+                                        codigo_http=0,
+                                    )
+                                break
+                            except Exception as erro_req:
+                                ultimo_codigo = 0
+                                if not self._chave_explicita:
+                                    roteador.registrar_erro(
+                                        candidata.id_chave,
+                                        motivo=f"LLM exceção ({type(erro_req).__name__}) em '{candidata.apelido}'",
+                                        codigo_http=0,
+                                    )
+                                break
 
-                                transcritor.registrar_cooldown("groq", segundos=180.0)
-                            except Exception:
-                                pass
-                            break
-                        if cod not in (400, 404, 422):
+                            ultimo_codigo = cod
+                            if cod == 200 and txt_res:
+                                if not self._chave_explicita:
+                                    roteador.registrar_sucesso(candidata.id_chave)
+                                bloco_ok = txt_res
+                                break
+                            if cod == 429:
+                                if not self._chave_explicita:
+                                    roteador.registrar_erro(
+                                        candidata.id_chave,
+                                        motivo=f"LLM HTTP 429 em '{candidata.apelido}'",
+                                        codigo_http=429,
+                                        cota_esgotada=True,
+                                    )
+                                break
+                            if cod == 401:
+                                if not self._chave_explicita:
+                                    roteador.registrar_erro(
+                                        candidata.id_chave,
+                                        motivo=f"LLM HTTP 401 em '{candidata.apelido}'",
+                                        codigo_http=401,
+                                        chave_invalida=True,
+                                    )
+                                break
+                            if cod >= 500:
+                                if not self._chave_explicita:
+                                    roteador.registrar_erro(
+                                        candidata.id_chave,
+                                        motivo=redigir_segredos(f"LLM HTTP {cod}: {(det or '')[:120]}"),
+                                        codigo_http=cod,
+                                    )
+                                break
+                            if cod not in (400, 404, 422):
+                                break
+                        if bloco_ok is not None:
                             break
                     if bloco_ok is None:
                         tempo_ms = int((time.time() - inicio) * 1000)
@@ -297,7 +344,7 @@ class ReescritorTexto:
                 "translated": False,
                 "took_ms": tempo_ms,
                 "fallback_used": True,
-                "warning": f"Exceção {erro}; mantido texto bruto",
+                "warning": f"Exceção {type(erro).__name__}; mantido texto bruto",
             }
 
 

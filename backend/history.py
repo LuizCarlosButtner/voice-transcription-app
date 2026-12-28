@@ -2,14 +2,39 @@
 
 import datetime
 import json
+import os
 import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 import config
+from roteador_chaves_groq import redigir_segredos
 
 _bancos_inicializados: set[str] = set()
+
+
+def validar_caminho_audio_seguro(caminho_str: Optional[str]) -> Optional[Path]:
+    """
+    Valida que o caminho de áudio é um arquivo regular real (não symlink e não diretório)
+    confinado estritamente dentro de `config.DIRETORIO_AUDIOS`.
+    """
+    if not caminho_str:
+        return None
+    try:
+        candidato = Path(str(caminho_str))
+        if candidato.is_symlink():
+            return None
+        resolvido = candidato.resolve()
+        diretorio_audios = Path(config.DIRETORIO_AUDIOS).resolve()
+        if resolvido == diretorio_audios:
+            return None
+        resolvido.relative_to(diretorio_audios)
+        if not resolvido.exists() or not resolvido.is_file():
+            return None
+        return resolvido
+    except Exception:
+        return None
 
 
 def _garantir_esquema_conexao(conexao: sqlite3.Connection) -> None:
@@ -75,9 +100,19 @@ def inicializar_banco() -> None:
     """Inicializa explicitamente o esquema do banco configurado em config.ARQUIVO_BANCO_HISTORICO."""
     caminho_banco = Path(config.ARQUIVO_BANCO_HISTORICO)
     caminho_banco.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if not caminho_banco.parent.is_symlink():
+            os.chmod(caminho_banco.parent, 0o700)
+    except Exception:
+        pass
     with sqlite3.connect(str(caminho_banco)) as conexao:
         conexao.row_factory = sqlite3.Row
         _garantir_esquema_conexao(conexao)
+    try:
+        if caminho_banco.exists() and not caminho_banco.is_symlink():
+            os.chmod(caminho_banco, 0o600)
+    except Exception:
+        pass
     _bancos_inicializados.add(str(caminho_banco.resolve()))
 
 
@@ -250,7 +285,7 @@ class GerenciadorHistorico:
                     provedor,
                     caminho_str,
                     fatias_json,
-                    motivo,
+                    redigir_segredos(motivo),
                     id_registro,
                 ),
             )
@@ -339,7 +374,7 @@ class GerenciadorHistorico:
                     chunk_files_json = COALESCE(?, chunk_files_json)
                 WHERE id = ?
                 """,
-                (duracao_ms, mensagem_erro, provedor, caminho_str, fatias_json, id_registro),
+                (duracao_ms, redigir_segredos(mensagem_erro), provedor, caminho_str, fatias_json, id_registro),
             )
             conexao.commit()
 
@@ -466,10 +501,12 @@ class GerenciadorHistorico:
                 except Exception:
                     pass
             for caminho_str in caminhos_remover:
-                try:
-                    Path(caminho_str).unlink(missing_ok=True)
-                except Exception:
-                    pass
+                caminho_seguro = validar_caminho_audio_seguro(caminho_str)
+                if caminho_seguro is not None:
+                    try:
+                        caminho_seguro.unlink(missing_ok=True)
+                    except Exception:
+                        pass
 
         return excluiu
 
@@ -590,6 +627,58 @@ class GerenciadorHistorico:
                 "errors": erros,
                 "avg_duration_ms": round(media_duracao or 0, 1),
             }
+
+    def limpar_audios_antigos(self, dias: int = 30) -> dict[str, Any]:
+        """
+        Remove arquivos de áudio em disco de registros já enviados/vazios mais antigos que `dias`,
+        preservando integralmente qualquer gravação pendente, parcial ou com erro.
+        """
+        dias_seguros = max(1, int(dias))
+        corte = (
+            datetime.datetime.now().astimezone() - datetime.timedelta(days=dias_seguros)
+        ).isoformat()
+        diretorio_audios = Path(config.DIRETORIO_AUDIOS).resolve()
+
+        arquivos_removidos = 0
+        bytes_liberados = 0
+
+        with obter_conexao() as conexao:
+            linhas = conexao.execute(
+                """
+                SELECT id, audio_path, chunk_files_json
+                FROM transcriptions
+                WHERE status IN ('sent', 'success', 'empty')
+                  AND created_at < ?
+                """,
+                (corte,),
+            ).fetchall()
+
+        for linha in linhas:
+            candidatos: list[str] = []
+            if linha["audio_path"]:
+                candidatos.append(str(linha["audio_path"]))
+            if linha["chunk_files_json"]:
+                try:
+                    fatias = json.loads(linha["chunk_files_json"])
+                    if isinstance(fatias, list):
+                        candidatos.extend(str(f) for f in fatias if f)
+                except Exception:
+                    pass
+            for caminho_str in candidatos:
+                caminho_seguro = validar_caminho_audio_seguro(caminho_str)
+                if caminho_seguro is not None:
+                    try:
+                        bytes_liberados += caminho_seguro.stat().st_size
+                        caminho_seguro.unlink(missing_ok=True)
+                        arquivos_removidos += 1
+                    except Exception:
+                        continue
+
+        return {
+            "dias": dias_seguros,
+            "arquivos_removidos": arquivos_removidos,
+            "megabytes_liberados": round(bytes_liberados / (1024 * 1024), 2),
+        }
 
 
 gerenciador_historico = GerenciadorHistorico(inicializar_imediatamente=False)

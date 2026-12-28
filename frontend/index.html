@@ -204,25 +204,28 @@
 
         <div class="painel-secao">
           <div class="secao-cabecalho">
-            <h3>Estilo dos toasts</h3>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-toasts-tela">Testar escadinha na tela</button>
+            <div>
+              <h3>Toasts, progresso &amp; recuperação</h3>
+              <p class="secao-dica">Background preenche em semáforo: 0–30% verde · 30–70% amarelo · 70–100% vermelho · volta na gaveta (sem explosão).</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-toasts-tela">Testar 5 toasts + barra % na tela</button>
           </div>
           <div class="galeria-estilos-toast" id="seletor-estilo-toast">
             <button type="button" class="cartao-estilo-toast ativo" data-toast-estilo="escadinha_gaveta" aria-pressed="true">
               <div class="preview-toast-palco palco-escadinha" aria-hidden="true">
-                <div class="mini-toast mini-t1"><i class="dot-b"></i>Gravando áudio</div>
-                <div class="mini-toast mini-t2"><i class="dot-w"></i>Transcrevendo...</div>
-                <div class="mini-toast mini-t3"><i class="dot-g"></i>Texto inserido</div>
+                <div class="mini-toast mini-t1 mini-prog-verde"><i class="dot-g"></i><span>Parte 1/5</span><em>18%</em></div>
+                <div class="mini-toast mini-t2 mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/5</span><em>54%</em></div>
+                <div class="mini-toast mini-t3 mini-prog-vermelho"><i class="dot-r"></i><span>Parte 3/5</span><em>86%</em></div>
               </div>
               <div class="cartao-estilo-info">
-                <strong>Escadinha em gaveta</strong>
-                <span>Desliza da direita e empilha sem sobrescrever</span>
+                <strong>Prédio em gaveta</strong>
+                <span>Desliza da direita, empilha e volta à gaveta</span>
               </div>
             </button>
             <button type="button" class="cartao-estilo-toast" data-toast-estilo="compacto_minimal" aria-pressed="false">
               <div class="preview-toast-palco palco-compacto" aria-hidden="true">
-                <div class="mini-toast mini-pill"><i class="dot-b"></i>Gravando · Chrome</div>
-                <div class="mini-toast mini-pill"><i class="dot-g"></i>Inserido · Groq</div>
+                <div class="mini-toast mini-pill mini-prog-verde"><i class="dot-g"></i><span>Parte 1/3</span><em>22%</em></div>
+                <div class="mini-toast mini-pill mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/3</span><em>60%</em></div>
               </div>
               <div class="cartao-estilo-info">
                 <strong>Pílulas compactas</strong>
@@ -231,13 +234,54 @@
             </button>
             <button type="button" class="cartao-estilo-toast" data-toast-estilo="unico_classico" aria-pressed="false">
               <div class="preview-toast-palco palco-unico" aria-hidden="true">
-                <div class="mini-toast mini-t1"><i class="dot-g"></i>Texto inserido</div>
+                <div class="mini-toast mini-t1 mini-prog-vermelho"><i class="dot-r"></i><span>Copiar · 10s</span><em>76%</em></div>
               </div>
               <div class="cartao-estilo-info">
                 <strong>Toast único</strong>
                 <span>Apenas 1 notificação por vez</span>
               </div>
             </button>
+          </div>
+
+          <div class="form-row-3 controles-rapidos-toast">
+            <div class="form-group">
+              <label for="rapido-formato-recuperacao">Recuperação pós-fala (40s)</label>
+              <select id="rapido-formato-recuperacao" class="form-select">
+                <option value="toast">Somente Toast com barra %</option>
+                <option value="bolha">Bolha circular clássica</option>
+                <option value="ambos">Toast + Bolha juntos</option>
+                <option value="desativada">Desativada</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="rapido-modo-toasts-fatias">Toasts por parte/fatia</label>
+              <select id="rapido-modo-toasts-fatias" class="form-select">
+                <option value="individual">Individual (5 partes = 5 toasts)</option>
+                <option value="agrupado">Agrupado (1 toast atualizado)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="rapido-tema-progresso-toast">Cor da barra de progresso</label>
+              <select id="rapido-tema-progresso-toast" class="form-select">
+                <option value="semaforo">Semáforo (Verde → Amarelo → Vermelho)</option>
+                <option value="neutro">Neutro (Branco translúcido)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Streaming progressivo rápido no estúdio -->
+        <div class="translation-feature-bar" id="barra-streaming-rapido">
+          <div>
+            <label for="toggle-streaming-rapido" class="translation-title">Streaming por fatias em tempo real</label>
+            <p class="translation-subtitle" id="descricao-streaming-rapido">Transcreve cada bloco de 30s enquanto você ainda fala e já insere o texto no input sem esperar terminar.</p>
+          </div>
+          <div class="translation-switch-wrapper">
+            <span class="switch-status-text" id="streaming-status-text">Ativado</span>
+            <label class="switch" for="toggle-streaming-rapido">
+              <input type="checkbox" id="toggle-streaming-rapido" name="progressive_insertion_enabled" aria-describedby="descricao-streaming-rapido" checked>
+              <span class="slider" aria-hidden="true"></span>
+            </label>
           </div>
         </div>
 
@@ -400,45 +444,153 @@
       <section class="tab-content" role="tabpanel" id="tab-health" aria-labelledby="aba-btn-saude" hidden>
         <div class="cabecalho-pagina">
           <div>
-            <h2>Saúde &amp; motores STT</h2>
-            <p class="descricao-pagina" id="diagnostico-meta-tempo">Bateria rigorosa de 7 testes executada a cada inicialização e após auto-reinícios.</p>
+            <h2>Saúde, BYOK Groq &amp; motores STT</h2>
+            <p class="descricao-pagina" id="diagnostico-meta-tempo">Bateria rigorosa de 10 testes executada a cada inicialização, incluindo roteador BYOK, streaming e segurança local.</p>
           </div>
           <div class="acoes-cabecalho">
             <span class="badge badge-neutral" id="diagnostico-resumo-badge">Verificando...</span>
             <button type="button" class="btn btn-primary btn-sm" id="btn-executar-autoteste">
-              <span>Executar bateria (7 testes)</span>
+              <span>Executar bateria (10 testes)</span>
             </button>
           </div>
         </div>
 
         <div class="diagnostico-grade" id="grade-etapas-diagnostico" role="list">
           <div class="etapa-saude-item" id="etapa-armazenamento_banco" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Armazenamento e SQLite</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Armazenamento e SQLite</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Aguardando leitura do banco...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-chaves_provedores" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Chaves e provedores</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Chaves e provedores</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Verificando Groq e motores locais...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-permissoes_macos" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Permissões macOS</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Permissões macOS</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Microfone, AX, Entrada e Fala...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-subsistema_audio" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Subsistema de áudio</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Subsistema de áudio</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Sondando microfone físico...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-escutador_atalho" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Escutador de atalho</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Escutador de atalho</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Validando listener global...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-gravacao_real_teste" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Gravação real (1.2s)</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Gravação real (1.2s)</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Testando captura PCM e OGG...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-contingencia_stt_local" role="listitem">
-            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Contingência STT local</span></div>
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Contingência STT local</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Validando Apple Speech e whisper.cpp...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-roteador_byok_e_molho" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Roteador BYOK &amp; molho</span><span class="etapa-status-selo">...</span></div>
+            <p class="etapa-detalhe">Verificando pool e escada 10m→20h...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-pipeline_streaming_e_toasts" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Streaming &amp; toasts</span><span class="etapa-status-selo">...</span></div>
+            <p class="etapa-detalhe">Validando overlap ±1s e semáforo...</p>
+          </div>
+          <div class="etapa-saude-item" id="etapa-seguranca_local_e_segredos" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Segurança local &amp; cofre</span><span class="etapa-status-selo">...</span></div>
+            <p class="etapa-detalhe">Verificando loopback e chmod 0600...</p>
+          </div>
+        </div>
+
+        <!-- Gestão Multi-Chaves Groq estilo OpenRouter BYOK -->
+        <div class="painel-secao" id="secao-byok-groq">
+          <div class="secao-cabecalho">
+            <div>
+              <h3>Roteamento de chaves Groq (BYOK estilo OpenRouter)</h3>
+              <p class="secao-dica" id="resumo-byok-subtitulo">Prioridade total para Groq · Whisper local apenas em emergência · Molho progressivo 10m → 30m → 2h → 20h.</p>
+            </div>
+            <div class="acoes-cabecalho">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-liberar-molho-byok">Liberar todas do molho</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-abrir-form-chave">+ Adicionar chave</button>
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="byok-modo-roteamento">Modo de roteamento</label>
+              <select id="byok-modo-roteamento" class="form-select">
+                <option value="roteamento_byok">Roteamento automático (BYOK multi-chaves)</option>
+                <option value="unica">Conta única (somente 1ª chave ativa)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="byok-estrategia-roteamento">Estratégia entre contas</label>
+              <select id="byok-estrategia-roteamento" class="form-select">
+                <option value="prioridade">Prioridade fixa (1ª → 2ª → 3ª → 4ª)</option>
+                <option value="rodizio">Rodízio balanceado (distribui cota)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="byok-erros-molho">Erros consecutivos p/ molho</label>
+              <input type="number" id="byok-erros-molho" class="form-input" min="1" max="10" step="1" value="2">
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="byok-degraus-molho">Escada de molho (minutos)</label>
+              <input type="text" id="byok-degraus-molho" class="form-input" value="10, 30, 120, 1200" placeholder="10, 30, 120, 1200">
+            </div>
+            <div class="form-group">
+              <label for="byok-dias-alerta">Alertar falha persistente após (dias)</label>
+              <input type="number" id="byok-dias-alerta" class="form-input" min="1" max="30" step="1" value="1">
+            </div>
+            <div class="form-group">
+              <label for="byok-alertas-dia">Notificações por dia (em uso)</label>
+              <input type="number" id="byok-alertas-dia" class="form-input" min="0" max="10" step="1" value="2">
+            </div>
+          </div>
+
+          <div class="byok-toggles-linha">
+            <label class="byok-check-inline" for="byok-molho-429">
+              <input type="checkbox" id="byok-molho-429" checked>
+              <span>Colocar de molho imediato ao bater cota (HTTP 429)</span>
+            </label>
+            <label class="byok-check-inline" for="byok-local-emergencia">
+              <input type="checkbox" id="byok-local-emergencia" checked>
+              <span>Usar Whisper local somente em emergência (após esgotar todas as chaves Groq)</span>
+            </label>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-salvar-regras-byok">Salvar regras BYOK</button>
+          </div>
+
+          <!-- Formulário expansível de cadastro individual / lote -->
+          <div class="byok-form-cadastro" id="painel-cadastro-chave" hidden>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="nova-chave-apelido">Apelido da conta</label>
+                <input type="text" id="nova-chave-apelido" class="form-input" placeholder="Ex.: Groq Reserva 1" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label for="nova-chave-api">Chave API Groq (salva apenas localmente em chmod 0600)</label>
+                <input type="password" id="nova-chave-api" class="form-input" placeholder="gsk_..." autocomplete="off">
+              </div>
+            </div>
+            <div class="acoes-cabecalho">
+              <label class="byok-check-inline" for="nova-chave-testar">
+                <input type="checkbox" id="nova-chave-testar" checked>
+                <span>Testar chave ao salvar</span>
+              </label>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-confirmar-nova-chave">Salvar chave no cofre</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-fechar-form-chave">Fechar</button>
+            </div>
+
+            <div class="byok-lote-bloco">
+              <label for="lote-chaves-texto">Ou importe várias chaves em lote (uma por linha ou <code>Apelido=gsk_...</code>)</label>
+              <textarea id="lote-chaves-texto" class="form-input" rows="3" placeholder="Conta Reserva 1=gsk_...&#10;Conta Reserva 2=gsk_..."></textarea>
+              <div>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-importar-lote-chaves">Importar lote</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="lista-chaves-byok" id="lista-chaves-byok">
+            <p class="descricao-pagina">Carregando pool de chaves Groq...</p>
           </div>
         </div>
 
@@ -494,31 +646,31 @@
           </fieldset>
 
           <fieldset class="settings-section">
-            <legend class="settings-section-title">Fatias, sobreposição e tempos</legend>
+            <legend class="settings-section-title">Fatias, streaming progressivo e tempos</legend>
 
             <div class="form-row-3">
               <div class="form-group">
-                <label for="setting-chunk-start">Início das fatias (seg)</label>
+                <label for="setting-chunk-start">Iniciar fatias aos (seg)</label>
                 <input type="number" id="setting-chunk-start" name="chunk_start_seconds" class="form-input" min="5" max="300" step="5" value="30">
+              </div>
+              <div class="form-group">
+                <label for="setting-chunk-seconds">Duração de cada fatia (seg)</label>
+                <input type="number" id="setting-chunk-seconds" name="chunk_seconds" class="form-input" min="5" max="180" step="5" value="30">
               </div>
               <div class="form-group">
                 <label for="setting-chunk-overlap">Sobreposição ± (seg)</label>
                 <input type="number" id="setting-chunk-overlap" name="chunk_overlap_seconds" class="form-input" min="0" max="5" step="0.5" value="1">
               </div>
-              <div class="form-group">
-                <label for="setting-max-retries">Tentativas por motor</label>
-                <input type="number" id="setting-max-retries" name="provider_max_retries" class="form-input" min="1" max="5" step="1" value="3">
-              </div>
             </div>
 
             <div class="form-row-3">
               <div class="form-group">
-                <label for="setting-silence-stop">Auto-parar silêncio (seg)</label>
-                <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input" min="10" max="1200" step="10" value="120">
+                <label for="setting-max-retries">Tentativas por motor local</label>
+                <input type="number" id="setting-max-retries" name="provider_max_retries" class="form-input" min="1" max="5" step="1" value="3">
               </div>
               <div class="form-group">
-                <label for="setting-bubble-seconds">Tempo da bolha (seg)</label>
-                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="10" max="180" step="5" value="40">
+                <label for="setting-silence-stop">Auto-parar silêncio (seg)</label>
+                <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input" min="10" max="1200" step="10" value="120">
               </div>
               <div class="form-group">
                 <label for="setting-auto-restart">Auto-reiniciar após erros</label>
@@ -528,7 +680,7 @@
 
             <div class="setting-item">
               <div class="setting-text">
-                <label class="setting-label" for="setting-chunk-backup">Backup contínuo em fatias de 30s (OGG)</label>
+                <label class="setting-label" for="setting-chunk-backup">Backup contínuo em fatias (OGG)</label>
                 <p class="setting-hint">Grava cada bloco em disco enquanto você fala para zero perda.</p>
               </div>
               <label class="switch" for="setting-chunk-backup">
@@ -536,21 +688,136 @@
                 <span class="slider" aria-hidden="true"></span>
               </label>
             </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-progressive-transcription">Transcrever fatias enquanto fala (streaming)</label>
+                <p class="setting-hint">Assim que a primeira fatia fecha (ex.: 30s), já envia para o Groq sem esperar terminar a gravação.</p>
+              </div>
+              <label class="switch" for="setting-progressive-transcription">
+                <input type="checkbox" id="setting-progressive-transcription" name="progressive_transcription_enabled" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-progressive-insertion">Inserir texto no input a cada fatia concluída</label>
+                <p class="setting-hint">Joga progressivamente cada trecho deduplicado no campo focado; desligado, cola tudo junto ao parar.</p>
+              </div>
+              <label class="switch" for="setting-progressive-insertion">
+                <input type="checkbox" id="setting-progressive-insertion" name="progressive_insertion_enabled" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-progressive-rewrite">Aplicar pontuação/tom em cada fatia no streaming</label>
+                <p class="setting-hint">Usa timeout curto (12s) por fatia com fallback imediato para o texto bruto se necessário.</p>
+              </div>
+              <label class="switch" for="setting-progressive-rewrite">
+                <input type="checkbox" id="setting-progressive-rewrite" name="progressive_rewrite_enabled" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
           </fieldset>
 
           <fieldset class="settings-section">
-            <legend class="settings-section-title">Foco, notificações e sistema</legend>
+            <legend class="settings-section-title">Notificações, toasts e recuperação pós-fala</legend>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="setting-recovery-format">Formato da recuperação</label>
+                <select id="setting-recovery-format" name="recovery_notification_format" class="form-select">
+                  <option value="toast">Somente Toast com barra %</option>
+                  <option value="bolha">Bolha circular clássica</option>
+                  <option value="ambos">Toast + Bolha juntos</option>
+                  <option value="desativada">Desativada</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setting-recovery-mode">Quando exibir recuperação</label>
+                <select id="setting-recovery-mode" name="recovery_bubble_mode" class="form-select">
+                  <option value="sempre">Sempre após falar</option>
+                  <option value="somente_falha">Somente se falhar foco/inserção</option>
+                  <option value="desativada">Desativada</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setting-recovery-click">Ação ao clicar</label>
+                <select id="setting-recovery-click" name="recovery_bubble_click_action" class="form-select">
+                  <option value="copiar">Copiar para Cmd+V</option>
+                  <option value="colar_com_atraso">Aguardar 2s e colar no cursor</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label for="setting-bubble-seconds">Duração da recuperação (seg)</label>
+                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="10" max="180" step="5" value="40">
+              </div>
+              <div class="form-group">
+                <label for="setting-chunk-toasts-mode">Toasts por parte/fatia</label>
+                <select id="setting-chunk-toasts-mode" name="chunk_toasts_mode" class="form-select">
+                  <option value="individual">Individual (1 toast por parte)</option>
+                  <option value="agrupado">Agrupado (1 toast atualizado)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setting-max-toasts">Máx. de toasts no prédio</label>
+                <input type="number" id="setting-max-toasts" name="max_visible_toasts" class="form-input" min="1" max="8" step="1" value="5">
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="setting-toast-progress-theme">Paleta da barra de progresso</label>
+                <select id="setting-toast-progress-theme" name="toast_progress_color_theme" class="form-select">
+                  <option value="semaforo">Semáforo (0–30% Verde · 30–70% Amarelo · 70–100% Vermelho)</option>
+                  <option value="neutro">Neutro (Branco translúcido)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="setting-audio-retention">Retenção de áudios enviados (dias, 0 = nunca apagar)</label>
+                <input type="number" id="setting-audio-retention" name="audio_retention_days" class="form-input" min="0" max="3650" step="5" value="0">
+              </div>
+            </div>
 
             <div class="setting-item">
               <div class="setting-text">
                 <label class="setting-label" for="setting-native-toasts">Toasts nativos no canto superior direito</label>
-                <p class="setting-hint">Exibe "Gravando áudio" ao iniciar e "Transcrevendo áudio..." ao soltar.</p>
+                <p class="setting-hint">Exibe o prédio de notificações com efeito gaveta (sem explosão).</p>
               </div>
               <label class="switch" for="setting-native-toasts">
                 <input type="checkbox" id="setting-native-toasts" name="native_toasts_enabled" checked>
                 <span class="slider" aria-hidden="true"></span>
               </label>
             </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <label class="setting-label" for="setting-toast-progress-enabled">Background como barra de progresso percentual</label>
+                <p class="setting-hint">Preenche o fundo dos toasts de 0% a 100% conforme o progresso ou contagem regressiva.</p>
+              </div>
+              <label class="switch" for="setting-toast-progress-enabled">
+                <input type="checkbox" id="setting-toast-progress-enabled" name="toast_progress_bar_enabled" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-text">
+                <span class="setting-label">Limpeza segura de disco (áudios enviados antigos)</span>
+                <p class="setting-hint">Apaga apenas áudios já enviados com mais de 30 dias, preservando qualquer item com erro ou pendente.</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-limpar-audios-antigos">Limpar &gt; 30 dias</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="settings-section">
+            <legend class="settings-section-title">Foco, inserção e sistema</legend>
 
             <div class="setting-item">
               <div class="setting-text">
@@ -599,7 +866,7 @@
             <div class="setting-item">
               <div class="setting-text">
                 <label class="setting-label" for="setting-no-focus-modal">Exibir modal bloqueante se não houver foco</label>
-                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e destaca a bolha de 40s.</p>
+                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e exibe a notificação de recuperação de 40s.</p>
               </div>
               <label class="switch" for="setting-no-focus-modal">
                 <input type="checkbox" id="setting-no-focus-modal" name="no_focus_modal_alert">
@@ -610,7 +877,7 @@
             <div class="setting-item">
               <div class="setting-text">
                 <label class="setting-label" for="setting-autostart">Iniciar no login (LaunchAgent)</label>
-                <p class="setting-hint">Roda a bateria de 7 testes sempre que o MacBook liga.</p>
+                <p class="setting-hint">Roda a bateria de 10 testes sempre que o MacBook liga.</p>
               </div>
               <label class="switch" for="setting-autostart">
                 <input type="checkbox" id="setting-autostart" name="auto_start_login" checked>
@@ -696,7 +963,7 @@
               <li><strong>Gravação em fatias de 30s (±1s):</strong> cada bloco é salvo em disco continuamente com 1 segundo de sobreposição nas bordas. Ao final, a mesclagem automática remove palavras repetidas.</li>
               <li><strong>Cascata automática (3 tentativas por nível):</strong> Groq Cloud → Apple Speech Nativo offline → <code>whisper.cpp</code> local (descendo de <code>small-q5_1</code> para <code>base</code> e <code>tiny</code>).</li>
               <li><strong>Ondas brancas + toasts:</strong> ao apertar <kbd>⌥ Option</kbd>, aparecem as ondas brancas altas sem fundo e um toast discreto no canto superior direito.</li>
-              <li><strong>Bolha de 40s:</strong> após cada transcrição, a bolha permanece no canto direito por 40s para cópia imediata com um clique.</li>
+              <li><strong>Recuperação de 40s (Toast com barra % ou Bolha):</strong> após cada transcrição, o toast clicável (ou a bolha, se preferir) preenche o fundo de verde → amarelo → vermelho durante 40s para cópia imediata e volta na gaveta.</li>
             </ol>
           </div>
 
@@ -715,7 +982,8 @@
     </main>
   </div>
 
-  <div class="toast-container" id="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div class="toast-container" id="toast-container" role="region" aria-label="Notificações" popover="manual"></div>
+  <div id="anunciador-acessivel" class="visualmente-oculto" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="js/app.js"></script>
 </body>

@@ -24,6 +24,11 @@ from providers.whisper_local import (
     verificar_binario_operacional,
 )
 from recorder import gravador, obter_status_microfone_macos
+from roteador_chaves_groq import (
+    aplicar_permissao_restrita,
+    roteador_chaves_groq,
+    verificar_permissao_restrita,
+)
 
 _REF_INICIAL_CHAVE_GROQ = obter_chave_groq
 _REF_INICIAL_OBTER_CONFIGURACOES = obter_configuracoes
@@ -39,9 +44,9 @@ _REF_INICIAL_HISTORICO = gerenciador_historico
 
 class ProtocoloInicializacao:
     """
-    Executa a bateria rigorosa de diagnóstico (7 etapas) na inicialização e após
-    auto-reinícios, incluindo gravação real curta (1–2s), validação de STT local
-    e auto-reparo com re-execução completa da mesma bateria.
+    Executa a bateria rigorosa de diagnóstico (10 etapas) na inicialização e após
+    auto-reinícios, incluindo gravação real curta (1–2s), validação de STT local,
+    roteador BYOK Groq, streaming/toasts, segurança local e auto-reparo automático.
     """
 
     def __init__(self) -> None:
@@ -113,7 +118,11 @@ class ProtocoloInicializacao:
             )
 
             configuracoes = funcao_config()
-            chave_groq_presente = bool(funcao_chave())
+            resumo_byok = roteador_chaves_groq.obter_resumo()
+            chaves_groq_ativas = int(resumo_byok.get("chaves_ativas", 0))
+            chaves_groq_disponiveis = int(resumo_byok.get("chaves_disponiveis", 0))
+            chaves_groq_molho = int(resumo_byok.get("chaves_em_molho", 0))
+            chave_groq_presente = bool(funcao_chave()) or (chaves_groq_ativas > 0)
 
             ogg_disponivel = False
             try:
@@ -161,8 +170,14 @@ class ProtocoloInicializacao:
             else:
                 provedor_ok = chave_groq_presente or tem_contingencia_local
 
+            resumo_groq_txt = (
+                f"Groq={chaves_groq_disponiveis}/{chaves_groq_ativas} OK"
+                + (f" ({chaves_groq_molho} molho)" if chaves_groq_molho > 0 else "")
+                if chaves_groq_ativas > 0
+                else ("Groq=OK" if chave_groq_presente else "Groq=Ausente")
+            )
             partes_detalhe = [
-                f"Groq={'OK' if chave_groq_presente else 'Ausente'}",
+                resumo_groq_txt,
                 f"AppleSpeech={'OK' if apple_speech_disponivel else 'Off/Pendente'}",
                 f"WhisperLocal={'OK (' + str(len(modelos_locais)) + ')' if whisper_local_disponivel else 'Ausente'}",
                 f"OGG={'OK' if ogg_disponivel else 'Fallback WAV'}",
@@ -171,6 +186,9 @@ class ProtocoloInicializacao:
                 "ok": bool(provedor_ok),
                 "provedor_primario": configuracoes.provedor,
                 "groq_configurado": chave_groq_presente,
+                "groq_chaves_ativas": chaves_groq_ativas,
+                "groq_chaves_disponiveis": chaves_groq_disponiveis,
+                "groq_chaves_em_molho": chaves_groq_molho,
                 "ogg_disponivel": ogg_disponivel,
                 "sensevoice_disponivel": sensevoice_disponivel,
                 "apple_speech_disponivel": apple_speech_disponivel,
@@ -439,13 +457,174 @@ class ProtocoloInicializacao:
                 "detalhe": f"Erro ao validar contingência STT local: {erro}",
             }
 
+    def _verificar_roteador_byok_e_molho(self) -> dict:
+        """Valida integridade do roteador BYOK, escada de molho e alertas de falha prolongada."""
+        try:
+            resumo = roteador_chaves_groq.obter_resumo()
+            degraus = list(resumo.get("degraus_molho_minutos") or [])
+            degraus_validos = len(degraus) >= 1 and all(int(d) >= 1 for d in degraus)
+            chaves_lista = resumo.get("chaves") or []
+            # Garante que nenhuma chave expõe valor bruto no resumo
+            mascaramento_ok = all(
+                "••••" in str(c.get("chave_mascarada", ""))
+                and "chave_api" not in c
+                for c in chaves_lista
+            )
+            modo = resumo.get("modo_roteamento", "roteamento_byok")
+            ativas = int(resumo.get("chaves_ativas", 0))
+            prontas = int(resumo.get("chaves_disponiveis", 0))
+            molho = int(resumo.get("chaves_em_molho", 0))
+            persistentes = int(resumo.get("chaves_falha_persistente", 0))
+
+            ok = degraus_validos and mascaramento_ok
+            detalhe = (
+                f"Modo={'BYOK' if modo == 'roteamento_byok' else 'Conta Única'} | "
+                f"{prontas}/{ativas} pronta(s), {molho} em molho | "
+                f"Escada={'/'.join(str(d) + 'm' for d in degraus)}"
+                + (f" | {persistentes} alerta(s) >1d" if persistentes > 0 else "")
+            )
+            return {
+                "ok": bool(ok),
+                "modo_roteamento": modo,
+                "chaves_ativas": ativas,
+                "chaves_disponiveis": prontas,
+                "chaves_em_molho": molho,
+                "chaves_falha_persistente": persistentes,
+                "degraus_molho_minutos": degraus,
+                "mascaramento_ok": mascaramento_ok,
+                "detalhe": detalhe,
+            }
+        except Exception as erro:
+            return {
+                "ok": False,
+                "detalhe": f"Erro ao validar roteador BYOK Groq: {erro}",
+            }
+
+    def _verificar_pipeline_streaming_e_toasts(self) -> dict:
+        """Executa autoteste leve em memória do overlap ±1s de streaming e da paleta semáforo dos toasts."""
+        try:
+            from floating_overlay import calcular_cor_progresso_toast
+            from transcriber import extrair_delta_sobreposto
+
+            funcao_config = (
+                obter_configuracoes
+                if obter_configuracoes is not _REF_INICIAL_OBTER_CONFIGURACOES
+                else config.obter_configuracoes
+            )
+            cfg = funcao_config()
+
+            mesclado, delta = extrair_delta_sobreposto(
+                "Estamos testando a primeira fatia de trinta segundos",
+                "de trinta segundos e agora vem a segunda parte.",
+            )
+            sobreposicao_ok = (
+                delta == "e agora vem a segunda parte."
+                and mesclado.count("trinta segundos") == 1
+            )
+
+            cor_verde = calcular_cor_progresso_toast(0.15, "semaforo")
+            cor_amarela = calcular_cor_progresso_toast(0.50, "semaforo")
+            cor_vermelha = calcular_cor_progresso_toast(0.85, "semaforo")
+            semaforo_ok = (
+                cor_verde[1] > cor_verde[0]
+                and cor_amarela[0] > 0.8 and cor_amarela[1] > 0.5
+                and cor_vermelha[0] > cor_vermelha[1] * 2.0
+            )
+
+            fatias_coerentes = (
+                cfg.duracao_fatia_segundos is not None
+                and int(cfg.duracao_fatia_segundos) >= 5
+                and cfg.inicio_fatias_segundos is not None
+                and int(cfg.inicio_fatias_segundos) >= 5
+                and cfg.sobreposicao_fatia_segundos is not None
+                and float(cfg.sobreposicao_fatia_segundos) >= 0.0
+            )
+
+            tudo_ok = sobreposicao_ok and semaforo_ok and fatias_coerentes
+            detalhe = (
+                f"Streaming={'Ativo' if cfg.transcricao_progressiva_ativa else 'Desligado'} | "
+                f"Inserção={'Progressiva' if cfg.insercao_progressiva_ativa else 'Final'} | "
+                f"Recuperação={cfg.formato_notificacao_recuperacao} | "
+                f"Sobreposição={'OK' if sobreposicao_ok else 'Falha'} | "
+                f"Semáforo={'OK' if semaforo_ok else 'Falha'}"
+            )
+            return {
+                "ok": bool(tudo_ok),
+                "overlap_ok": sobreposicao_ok,
+                "semaforo_ok": semaforo_ok,
+                "fatias_coerentes": fatias_coerentes,
+                "detalhe": detalhe,
+            }
+        except Exception as erro:
+            return {
+                "ok": False,
+                "detalhe": f"Erro no autoteste de streaming e toasts: {erro}",
+            }
+
+    def _verificar_seguranca_local_e_segredos(self) -> dict:
+        """Verifica postura de segurança local no boot: bind loopback, porta, chmod 0600 e zero segredos."""
+        try:
+            funcao_config = (
+                obter_configuracoes
+                if obter_configuracoes is not _REF_INICIAL_OBTER_CONFIGURACOES
+                else config.obter_configuracoes
+            )
+            cfg = funcao_config()
+
+            host_atual = str(cfg.endereco_host or "127.0.0.1").strip().lower()
+            vinculo_local_ok = host_atual in ("127.0.0.1", "localhost", "::1")
+            porta_valida_ok = 1024 <= int(cfg.porta or 0) <= 65535
+
+            caminho_cofre = roteador_chaves_groq._caminho_cofre()
+            caminho_estado = roteador_chaves_groq._caminho_estado()
+            permissao_cofre_ok = verificar_permissao_restrita(caminho_cofre)
+            permissao_estado_ok = verificar_permissao_restrita(caminho_estado)
+
+            # Garante que settings.json não armazena nenhuma chave Groq em texto plano
+            configuracoes_sem_segredo = True
+            caminho_configuracoes = config.ARQUIVO_CONFIGURACOES
+            if caminho_configuracoes.exists():
+                try:
+                    texto_configuracoes = caminho_configuracoes.read_text(encoding="utf-8", errors="ignore")
+                    if "gsk_" in texto_configuracoes:
+                        configuracoes_sem_segredo = False
+                except Exception:
+                    pass
+
+            ok_seg = (
+                vinculo_local_ok
+                and porta_valida_ok
+                and permissao_cofre_ok
+                and permissao_estado_ok
+                and configuracoes_sem_segredo
+            )
+            detalhe = (
+                f"Host={host_atual}:{cfg.porta} ({'Loopback OK' if (vinculo_local_ok and porta_valida_ok) else 'Inválido!'}) | "
+                f"Cofre0600={'OK' if (permissao_cofre_ok and permissao_estado_ok) else 'Permissivo'} | "
+                f"ConfigLimpa={'OK' if configuracoes_sem_segredo else 'Chave detectada!'}"
+            )
+            return {
+                "ok": bool(ok_seg),
+                "bind_loopback_ok": vinculo_local_ok,
+                "porta_valida_ok": porta_valida_ok,
+                "permissao_cofre_ok": permissao_cofre_ok,
+                "permissao_estado_ok": permissao_estado_ok,
+                "settings_sem_segredo": configuracoes_sem_segredo,
+                "detalhe": detalhe,
+            }
+        except Exception as erro:
+            return {
+                "ok": False,
+                "detalhe": f"Erro ao verificar segurança local: {erro}",
+            }
+
     def executar_autoteste(
         self,
         servico_voz_ref=None,
         recarregar_audio: bool = True,
         executar_teste_gravacao: bool = True,
     ) -> dict:
-        """Executa as 7 etapas rigorosas de diagnóstico de inicialização sem propagar exceções."""
+        """Executa as 10 etapas rigorosas de diagnóstico de inicialização sem propagar exceções."""
         inicio = time.perf_counter()
 
         etapas = {
@@ -456,6 +635,9 @@ class ProtocoloInicializacao:
             "escutador_atalho": self._verificar_escutador_atalho(servico_voz_ref),
             "gravacao_real_teste": self._verificar_gravacao_real_teste(executar_teste_gravacao),
             "contingencia_stt_local": self._verificar_contingencia_stt_local(),
+            "roteador_byok_e_molho": self._verificar_roteador_byok_e_molho(),
+            "pipeline_streaming_e_toasts": self._verificar_pipeline_streaming_e_toasts(),
+            "seguranca_local_e_segredos": self._verificar_seguranca_local_e_segredos(),
         }
 
         duracao_ms = max(0, int((time.perf_counter() - inicio) * 1000))
@@ -479,8 +661,8 @@ class ProtocoloInicializacao:
         executar_teste_gravacao: bool = True,
     ) -> dict:
         """
-        Executa a bateria completa de 7 testes; se houver falha reparável (áudio, captura
-        real ou escutador global), aplica auto-reparo e roda a mesma bateria novamente.
+        Executa a bateria completa de 10 testes; se houver falha reparável (áudio, captura
+        real, escutador global ou permissão relaxada no cofre), aplica auto-reparo e roda novamente.
         """
         try:
             relatorio = self.executar_autoteste(
@@ -499,10 +681,27 @@ class ProtocoloInicializacao:
         etapas = relatorio.get("etapas") or {}
         falha_reparavel = any(
             not bool((etapas.get(chave) or {}).get("ok", True))
-            for chave in ("subsistema_audio", "gravacao_real_teste", "escutador_atalho")
+            for chave in (
+                "subsistema_audio",
+                "gravacao_real_teste",
+                "escutador_atalho",
+                "seguranca_local_e_segredos",
+            )
         )
         if not falha_reparavel:
             return relatorio
+
+        # Auto-reparo de segurança: força loopback e permissões 0600 no cofre/estado/config
+        try:
+            cfg_atual = config.obter_configuracoes()
+            if str(cfg_atual.endereco_host or "").strip().lower() not in ("127.0.0.1", "localhost", "::1"):
+                config.atualizar_configuracoes({"host": "127.0.0.1"})
+            aplicar_permissao_restrita(roteador_chaves_groq._caminho_cofre())
+            aplicar_permissao_restrita(roteador_chaves_groq._caminho_estado())
+            aplicar_permissao_restrita(config.ARQUIVO_CONFIGURACOES)
+            aplicar_permissao_restrita(config.ARQUIVO_BANCO_HISTORICO)
+        except Exception:
+            pass
 
         # Aplica auto-reparo em quente: recarrega PortAudio e recria o listener global
         try:
@@ -526,15 +725,15 @@ class ProtocoloInicializacao:
                 pass
 
         time.sleep(0.25)
-        relatorio_retry = self.executar_autoteste(
+        relatorio_retentativa = self.executar_autoteste(
             servico_voz_ref=servico_voz_ref,
             recarregar_audio=True,
             executar_teste_gravacao=executar_teste_gravacao,
         )
-        relatorio_retry["tentativas_bateria"] = 2
-        relatorio_retry["reparo_aplicado"] = True
-        self._ultimo_relatorio = relatorio_retry
-        return relatorio_retry
+        relatorio_retentativa["tentativas_bateria"] = 2
+        relatorio_retentativa["reparo_aplicado"] = True
+        self._ultimo_relatorio = relatorio_retentativa
+        return relatorio_retentativa
 
     def obter_ultimo_relatorio(self) -> Optional[dict]:
         """Retorna o relatório do último autoteste executado, ou `None` se ainda não rodou."""

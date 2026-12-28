@@ -29,11 +29,18 @@ from autostart import (
     instalar_autoinicio,
     obter_executavel_app,
 )
-from config import DIRETORIO_BASE_APP, atualizar_configuracoes, obter_configuracoes
+from config import (
+    DIRETORIO_BASE_APP,
+    atualizar_configuracoes,
+    obter_configuracoes,
+    registrar_observador_configuracoes,
+)
 from floating_overlay import overlay_flutuante
 from history import gerenciador_historico
 from inserter import inseridor
 from protocolo_inicializacao import protocolo_inicializacao
+from roteador_chaves_groq import roteador_chaves_groq
+from transcriber import transcritor
 
 ICONES_STATUS = {
     "idle": "🟢",
@@ -87,6 +94,28 @@ ESTILOS_TOAST = [
     ("escadinha_gaveta", "Escadinha em Gaveta (Empilhados)"),
     ("compacto_minimal", "Pílulas Compactas Empilhadas"),
     ("unico_classico", "Toast Único (Substitui anterior)"),
+]
+
+FORMATOS_RECUPERACAO = [
+    ("toast", "Somente Toast com Barra % (Padrão)"),
+    ("bolha", "Bolha Circular Clássica"),
+    ("ambos", "Toast + Bolha Juntos"),
+    ("desativada", "Desativada"),
+]
+
+MODOS_ROTEAMENTO_GROQ = [
+    ("roteamento_byok", "Roteamento Automático (BYOK Multi-Chaves)"),
+    ("unica", "Conta Única (Somente Chave Principal)"),
+]
+
+MODOS_TOASTS_FATIAS = [
+    ("individual", "1 Toast por Parte (Prédio)"),
+    ("agrupado", "1 Toast Atualizado (Agrupado)"),
+]
+
+TEMAS_PROGRESSO_TOAST = [
+    ("semaforo", "Barra % Semáforo (Verde → Amarelo → Vermelho)"),
+    ("neutro", "Barra % Neutra (Branco Translúcido)"),
 ]
 
 
@@ -184,16 +213,82 @@ class AplicativoBandejaVoz(rumps.App):
         self.item_traduzir.state = 1 if configuracoes.traduzir_para_ingles else 0
         self.menu.add(self.item_traduzir)
 
-        # 6. Submenu de Recuperação de Áudios Pendentes e Bolha Pós-Fala
+        # 5.1 Acesso rápido: Roteamento Groq (BYOK)
+        self.menu_roteamento_groq = rumps.MenuItem("🔑 Roteamento Groq (BYOK)")
+        self._itens_modo_roteamento_groq: dict[str, rumps.MenuItem] = {}
+        modo_rot_ativo = getattr(configuracoes, "modo_roteamento_groq", "roteamento_byok") or "roteamento_byok"
+        for chave_rot, rotulo_rot in MODOS_ROTEAMENTO_GROQ:
+            item_rot = rumps.MenuItem(
+                rotulo_rot,
+                callback=self._criar_retorno_modo_roteamento_groq(chave_rot),
+            )
+            item_rot.state = 1 if chave_rot == modo_rot_ativo else 0
+            self._itens_modo_roteamento_groq[chave_rot] = item_rot
+            self.menu_roteamento_groq.add(item_rot)
+
+        self.menu_roteamento_groq.add(rumps.separator)
+        self.item_resumo_chaves_groq = rumps.MenuItem("Chaves: verificando...")
+        self.menu_roteamento_groq.add(self.item_resumo_chaves_groq)
+        self.menu_roteamento_groq.add(
+            rumps.MenuItem(
+                "Liberar Todas do Molho Agora",
+                callback=self.ao_liberar_molho_chaves_groq,
+            )
+        )
+        self.menu_roteamento_groq.add(
+            rumps.MenuItem(
+                "Gerenciar Chaves no Painel Web...",
+                callback=self.ao_abrir_painel_chaves_web,
+            )
+        )
+        self.menu.add(self.menu_roteamento_groq)
+        self._atualizar_resumo_chaves_menu()
+
+        # 5.2 Acesso rápido: Streaming por Fatias em Tempo Real
+        self.menu_streaming_fatias = rumps.MenuItem("⚡ Streaming por Fatias")
+        self.item_streaming_transcricao = rumps.MenuItem(
+            "Transcrever Fatias Enquanto Fala",
+            callback=self.ao_alternar_transcricao_progressiva,
+        )
+        self.item_streaming_transcricao.state = (
+            1 if getattr(configuracoes, "transcricao_progressiva_ativa", True) else 0
+        )
+        self.menu_streaming_fatias.add(self.item_streaming_transcricao)
+
+        self.item_streaming_insercao = rumps.MenuItem(
+            "Inserir Texto no Input a Cada Fatia",
+            callback=self.ao_alternar_insercao_progressiva,
+        )
+        self.item_streaming_insercao.state = (
+            1 if getattr(configuracoes, "insercao_progressiva_ativa", True) else 0
+        )
+        self.menu_streaming_fatias.add(self.item_streaming_insercao)
+        self.menu.add(self.menu_streaming_fatias)
+
+        # 6. Submenu de Recuperação de Áudios Pendentes e Notificação Pós-Fala
         self.menu_recuperacao = rumps.MenuItem("🔄 Recuperação (Não Enviados)")
         self.menu.add(self.menu_recuperacao)
         self._atualizar_menu_recuperacao()
 
-        self.menu_bolha_recuperacao = rumps.MenuItem("🫧 Bolha Pós-Fala (40s)")
+        duracao_rec_menu = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 40) or 40)
+        self.menu_bolha_recuperacao = rumps.MenuItem(f"🫧 Recuperação Pós-Fala ({duracao_rec_menu}s)")
+        self._itens_formato_recuperacao: dict[str, rumps.MenuItem] = {}
         self._itens_modo_bolha: dict[str, rumps.MenuItem] = {}
         self._itens_acao_bolha: dict[str, rumps.MenuItem] = {}
+        formato_rec_ativo = getattr(configuracoes, "formato_notificacao_recuperacao", "toast") or "toast"
         modo_bolha_ativo = configuracoes.modo_bolha_recuperacao or "sempre"
         acao_bolha_ativa = configuracoes.acao_clique_bolha or "copiar"
+
+        for chave_fmt, rotulo_fmt in FORMATOS_RECUPERACAO:
+            item_fmt = rumps.MenuItem(
+                rotulo_fmt,
+                callback=self._criar_retorno_formato_recuperacao(chave_fmt),
+            )
+            item_fmt.state = 1 if chave_fmt == formato_rec_ativo else 0
+            self._itens_formato_recuperacao[chave_fmt] = item_fmt
+            self.menu_bolha_recuperacao.add(item_fmt)
+
+        self.menu_bolha_recuperacao.add(rumps.separator)
 
         for chave_modo, rotulo_modo in MODOS_BOLHA_RECUPERACAO:
             item_bolha = rumps.MenuItem(
@@ -230,8 +325,21 @@ class AplicativoBandejaVoz(rumps.App):
             self.menu_estilo_overlay.add(item_est)
         self.menu.add(self.menu_estilo_overlay)
 
-        self.menu_estilo_toast = rumps.MenuItem("🔔 Estilo dos Toasts")
+        self.menu_estilo_toast = rumps.MenuItem("🔔 Toasts & Progresso")
         self._itens_estilo_toast: dict[str, rumps.MenuItem] = {}
+        self._itens_modo_toasts_fatias: dict[str, rumps.MenuItem] = {}
+        self._itens_tema_progresso_toast: dict[str, rumps.MenuItem] = {}
+
+        self.item_toasts_nativos_rapido = rumps.MenuItem(
+            "Exibir Toasts Nativos",
+            callback=self.ao_alternar_toasts_nativos,
+        )
+        self.item_toasts_nativos_rapido.state = (
+            1 if getattr(configuracoes, "exibir_toasts_nativos", True) else 0
+        )
+        self.menu_estilo_toast.add(self.item_toasts_nativos_rapido)
+        self.menu_estilo_toast.add(rumps.separator)
+
         estilo_toast_ativo = getattr(configuracoes, "estilo_toast", "escadinha_gaveta") or "escadinha_gaveta"
         for chave_toast, rotulo_toast in ESTILOS_TOAST:
             item_t = rumps.MenuItem(
@@ -241,6 +349,29 @@ class AplicativoBandejaVoz(rumps.App):
             item_t.state = 1 if chave_toast == estilo_toast_ativo else 0
             self._itens_estilo_toast[chave_toast] = item_t
             self.menu_estilo_toast.add(item_t)
+
+        self.menu_estilo_toast.add(rumps.separator)
+        modo_fatias_toast_ativo = getattr(configuracoes, "modo_toasts_fatias", "individual") or "individual"
+        for chave_tf, rotulo_tf in MODOS_TOASTS_FATIAS:
+            item_tf = rumps.MenuItem(
+                rotulo_tf,
+                callback=self._criar_retorno_modo_toasts_fatias(chave_tf),
+            )
+            item_tf.state = 1 if chave_tf == modo_fatias_toast_ativo else 0
+            self._itens_modo_toasts_fatias[chave_tf] = item_tf
+            self.menu_estilo_toast.add(item_tf)
+
+        self.menu_estilo_toast.add(rumps.separator)
+        tema_prog_ativo = getattr(configuracoes, "tema_cor_progresso_toast", "semaforo") or "semaforo"
+        for chave_tp, rotulo_tp in TEMAS_PROGRESSO_TOAST:
+            item_tp = rumps.MenuItem(
+                rotulo_tp,
+                callback=self._criar_retorno_tema_progresso_toast(chave_tp),
+            )
+            item_tp.state = 1 if chave_tp == tema_prog_ativo else 0
+            self._itens_tema_progresso_toast[chave_tp] = item_tp
+            self.menu_estilo_toast.add(item_tp)
+
         self.menu.add(self.menu_estilo_toast)
 
         self.menu.add(rumps.separator)
@@ -346,13 +477,16 @@ class AplicativoBandejaVoz(rumps.App):
             )
         )
 
-        # Conecta callbacks do serviço (bolha 40s, toasts nativos, auto-reinício e despertar do Mac)
-        self._observador_wake = None
+        # Conecta callbacks do serviço (recuperação 40s, toasts nativos, auto-reinício e despertar do Mac)
+        self._observador_despertar = None
         if self.servico_ref is not None:
             self.servico_ref.ao_concluir_transcricao = self.ao_concluir_transcricao_servico
             self.servico_ref.ao_exibir_toast = self.ao_exibir_toast_servico
             self.servico_ref.ao_ocultar_toast = self.ao_ocultar_toast_servico
             self.servico_ref.ao_solicitar_reinicio = self.ao_solicitar_reinicio_automatico
+        registrar_observador_configuracoes(
+            lambda _cfg: self.sincronizar_menu_com_configuracoes()
+        )
         self._registrar_observador_despertar()
         overlay_flutuante.iniciar()
         self._thread_animacao = threading.Thread(
@@ -361,6 +495,64 @@ class AplicativoBandejaVoz(rumps.App):
             daemon=True,
         )
         self._thread_animacao.start()
+
+    def sincronizar_menu_com_configuracoes(self) -> None:
+        """Sincroniza todos os checkmarks e rótulos da barra de menus quando algo muda pelo Painel Web."""
+        def _aplicar_sincronizacao() -> None:
+            try:
+                cfg = obter_configuracoes()
+                for codigo, item in self._itens_modo_acionamento.items():
+                    item.state = 1 if codigo == (cfg.modo_acionamento or "hibrido") else 0
+                for codigo, item in self._itens_tons.items():
+                    item.state = 1 if codigo == (cfg.tom or "verbatim") else 0
+                self.item_traduzir.state = 1 if cfg.traduzir_para_ingles else 0
+
+                modo_rot = getattr(cfg, "modo_roteamento_groq", "roteamento_byok") or "roteamento_byok"
+                for codigo, item in self._itens_modo_roteamento_groq.items():
+                    item.state = 1 if codigo == modo_rot else 0
+                self._atualizar_resumo_chaves_menu()
+
+                self.item_streaming_transcricao.state = (
+                    1 if getattr(cfg, "transcricao_progressiva_ativa", True) else 0
+                )
+                self.item_streaming_insercao.state = (
+                    1 if getattr(cfg, "insercao_progressiva_ativa", True) else 0
+                )
+
+                dur_rec = int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 40) or 40)
+                self.menu_bolha_recuperacao.title = f"🫧 Recuperação Pós-Fala ({dur_rec}s)"
+                fmt_rec = getattr(cfg, "formato_notificacao_recuperacao", "toast") or "toast"
+                for codigo, item in self._itens_formato_recuperacao.items():
+                    item.state = 1 if codigo == fmt_rec else 0
+                for codigo, item in self._itens_modo_bolha.items():
+                    item.state = 1 if codigo == (cfg.modo_bolha_recuperacao or "sempre") else 0
+                for codigo, item in self._itens_acao_bolha.items():
+                    item.state = 1 if codigo == (cfg.acao_clique_bolha or "copiar") else 0
+
+                for codigo, item in self._itens_estilo_overlay.items():
+                    item.state = 1 if codigo == (cfg.estilo_overlay or "ondas_fluida") else 0
+
+                self.item_toasts_nativos_rapido.state = (
+                    1 if getattr(cfg, "exibir_toasts_nativos", True) else 0
+                )
+                for codigo, item in self._itens_estilo_toast.items():
+                    item.state = 1 if codigo == (cfg.estilo_toast or "escadinha_gaveta") else 0
+                for codigo, item in self._itens_modo_toasts_fatias.items():
+                    item.state = 1 if codigo == (getattr(cfg, "modo_toasts_fatias", "individual") or "individual") else 0
+                for codigo, item in self._itens_tema_progresso_toast.items():
+                    item.state = 1 if codigo == (getattr(cfg, "tema_cor_progresso_toast", "semaforo") or "semaforo") else 0
+
+                self.item_gramatica.state = 1 if cfg.correcao_gramatical else 0
+                self.item_adicionar_cursor.state = 1 if cfg.adicionar_no_cursor else 0
+                self.item_caca_campo.state = 1 if cfg.cacar_input_automatico else 0
+                self.item_clique_foco.state = 1 if cfg.clicar_para_focar_input else 0
+                self.item_backup_fatias.state = 1 if cfg.backup_fatias_ativo else 0
+                self.item_limiar_fatias.title = f"Iniciar Fatias aos: {cfg.inicio_fatias_segundos}s (Alterar...)"
+                self.item_parada_silencio.title = f"Auto-Parar após Silêncio: {cfg.parada_silencio_segundos}s (Alterar...)"
+            except Exception:
+                pass
+
+        _despachar_para_thread_principal(_aplicar_sincronizacao)
 
     def _criar_retorno_modo_acionamento(self, chave_modo: str):
         """Gera callback para selecionar um dos 3 modos de acionamento."""
@@ -392,18 +584,156 @@ class AplicativoBandejaVoz(rumps.App):
 
         return _ao_selecionar
 
+    def _atualizar_resumo_chaves_menu(self) -> None:
+        """Atualiza o item informativo de chaves Groq no submenu da barra de menus."""
+        try:
+            resumo = roteador_chaves_groq.obter_resumo()
+            prontas = resumo.get("chaves_disponiveis", 0)
+            ativas = resumo.get("chaves_ativas", 0)
+            molho = resumo.get("chaves_em_molho", 0)
+            if ativas == 0:
+                texto = "Status: nenhuma chave Groq ativa"
+            elif molho > 0:
+                texto = f"Pool: {prontas}/{ativas} prontas · {molho} de molho"
+            else:
+                texto = f"Pool: {prontas}/{ativas} chave(s) pronta(s)"
+            self.item_resumo_chaves_groq.title = texto
+        except Exception:
+            pass
+
+    def _criar_retorno_modo_roteamento_groq(self, chave_modo: str):
+        """Alterna rapidamente entre Roteamento Automático BYOK e Conta Única."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"groq_routing_mode": chave_modo})
+            for codigo, item in self._itens_modo_roteamento_groq.items():
+                item.state = 1 if codigo == chave_modo else 0
+            self._atualizar_resumo_chaves_menu()
+            rotulo = dict(MODOS_ROTEAMENTO_GROQ).get(chave_modo, chave_modo)
+            overlay_flutuante.exibir_toast(
+                "Roteamento Groq atualizado",
+                rotulo,
+                tipo="info",
+                duracao_segundos=2.8,
+                chave_grupo="roteamento_groq",
+            )
+
+        return _ao_selecionar
+
+    def ao_liberar_molho_chaves_groq(self, _remetente) -> None:
+        """Libera manualmente todas as chaves Groq em molho e limpa cooldown."""
+        liberadas = roteador_chaves_groq.liberar_molho(None)
+        transcritor.limpar_cooldown("groq")
+        self._atualizar_resumo_chaves_menu()
+        overlay_flutuante.exibir_toast(
+            "Molho Groq resetado",
+            f"{liberadas} chave(s) liberada(s) imediatamente" if liberadas else "Todas as chaves já estavam livres",
+            tipo="sucesso",
+            duracao_segundos=2.8,
+            chave_grupo="roteamento_groq",
+        )
+
+    def ao_abrir_painel_chaves_web(self, _remetente) -> None:
+        configuracoes = obter_configuracoes()
+        webbrowser.open(f"http://127.0.0.1:{configuracoes.porta}/#saude")
+
+    def ao_alternar_transcricao_progressiva(self, remetente) -> None:
+        novo = not bool(remetente.state)
+        remetente.state = 1 if novo else 0
+        atualizar_configuracoes({"progressive_transcription_enabled": novo})
+        overlay_flutuante.exibir_toast(
+            "Streaming de fatias",
+            "Transcrição em tempo real ativada" if novo else "Transcrição apenas ao finalizar fala",
+            tipo="info",
+            duracao_segundos=2.5,
+            chave_grupo="streaming_cfg",
+        )
+
+    def ao_alternar_insercao_progressiva(self, remetente) -> None:
+        novo = not bool(remetente.state)
+        remetente.state = 1 if novo else 0
+        atualizar_configuracoes({"progressive_insertion_enabled": novo})
+        overlay_flutuante.exibir_toast(
+            "Inserção progressiva",
+            "Texto inserido no input a cada fatia" if novo else "Texto inserido todo junto ao finalizar",
+            tipo="info",
+            duracao_segundos=2.5,
+            chave_grupo="streaming_cfg",
+        )
+
+    def _criar_retorno_formato_recuperacao(self, chave_fmt: str):
+        """Alterna o formato da recuperação pós-fala (Toast com barra %, Bolha, Ambos ou Desativada)."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"recovery_notification_format": chave_fmt})
+            for codigo, item in self._itens_formato_recuperacao.items():
+                item.state = 1 if codigo == chave_fmt else 0
+            if chave_fmt in ("toast", "desativada"):
+                overlay_flutuante.ocultar_bolha_recuperacao(estourar=False)
+            rotulo = dict(FORMATOS_RECUPERACAO).get(chave_fmt, chave_fmt)
+            overlay_flutuante.exibir_toast(
+                "Formato de recuperação",
+                rotulo,
+                tipo="info",
+                duracao_segundos=2.6,
+                chave_grupo="formato_rec",
+            )
+
+        return _ao_selecionar
+
+    def ao_alternar_toasts_nativos(self, remetente) -> None:
+        novo = not bool(remetente.state)
+        remetente.state = 1 if novo else 0
+        atualizar_configuracoes({"native_toasts_enabled": novo})
+        if not novo:
+            overlay_flutuante.ocultar_toast(None)
+
+    def _criar_retorno_modo_toasts_fatias(self, chave_modo: str):
+        """Alterna entre 1 toast por parte/fatia (prédio) e 1 toast agrupado."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"chunk_toasts_mode": chave_modo})
+            for codigo, item in self._itens_modo_toasts_fatias.items():
+                item.state = 1 if codigo == chave_modo else 0
+            rotulo = dict(MODOS_TOASTS_FATIAS).get(chave_modo, chave_modo)
+            overlay_flutuante.exibir_toast(
+                "Toasts por fatia",
+                rotulo,
+                tipo="info",
+                duracao_segundos=2.6,
+                chave_grupo="estilo_toast",
+            )
+
+        return _ao_selecionar
+
+    def _criar_retorno_tema_progresso_toast(self, chave_tema: str):
+        """Alterna entre barra semáforo (Verde → Amarelo → Vermelho) e neutra."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"toast_progress_color_theme": chave_tema})
+            for codigo, item in self._itens_tema_progresso_toast.items():
+                item.state = 1 if codigo == chave_tema else 0
+            rotulo = dict(TEMAS_PROGRESSO_TOAST).get(chave_tema, chave_tema)
+            overlay_flutuante.exibir_toast(
+                "Cor da barra de progresso",
+                rotulo,
+                tipo="sucesso",
+                duracao_segundos=3.0,
+                chave_grupo="estilo_toast",
+                progresso_automatico_tempo=True,
+            )
+
+        return _ao_selecionar
+
     def _criar_retorno_modo_bolha(self, chave_modo: str):
-        """Gera callback para alternar quando a bolha circular pós-fala aparece."""
+        """Gera callback para alternar quando a recuperação pós-fala aparece."""
         def _ao_selecionar(_remetente) -> None:
             atualizar_configuracoes({"recovery_bubble_mode": chave_modo})
             for codigo, item in self._itens_modo_bolha.items():
                 item.state = 1 if codigo == chave_modo else 0
             if chave_modo == "desativada":
                 overlay_flutuante.ocultar_bolha_recuperacao(estourar=False)
+            dur = int(getattr(obter_configuracoes(), "duracao_bolha_recuperacao_segundos", 40) or 40)
             rotulo = dict(MODOS_BOLHA_RECUPERACAO).get(chave_modo, chave_modo)
             _notificar_usuario(
                 "Voice Transcription",
-                "Bolha Pós-Fala (20s)",
+                f"Recuperação Pós-Fala ({dur}s)",
                 f"Modo: {rotulo}",
             )
 
@@ -472,12 +802,12 @@ class AplicativoBandejaVoz(rumps.App):
             if self.servico_ref is not None:
                 self.servico_ref.colar_texto_com_atraso(texto_limpo, atraso_segundos=2.0)
             else:
-                def _colar_fallback() -> None:
+                def _colar_contingencia() -> None:
                     time.sleep(2.0)
                     if not inseridor.inserir_texto(texto_limpo, metodo=configuracoes.metodo_insercao):
                         pyperclip.copy(texto_limpo)
 
-                threading.Thread(target=_colar_fallback, daemon=True).start()
+                threading.Thread(target=_colar_contingencia, daemon=True).start()
             return
 
         pyperclip.copy(texto_limpo)
@@ -490,24 +820,52 @@ class AplicativoBandejaVoz(rumps.App):
     def ao_concluir_transcricao_servico(
         self, texto_final: str, inserido_confirmado: bool
     ) -> None:
-        """Exibe a bolha regressiva de 20s após a fala conforme a preferência configurada."""
+        """Exibe a recuperação pós-fala (Toast com barra % ou Bolha) conforme preferência."""
         texto_limpo = (texto_final or "").strip()
         if not texto_limpo:
             return
         configuracoes = obter_configuracoes()
-        modo_bolha = configuracoes.modo_bolha_recuperacao or "sempre"
-        if modo_bolha == "desativada":
+        modo_rec = configuracoes.modo_bolha_recuperacao or "sempre"
+        formato_rec = getattr(configuracoes, "formato_notificacao_recuperacao", "toast") or "toast"
+
+        if modo_rec == "desativada" or formato_rec == "desativada":
             return
-        if modo_bolha == "somente_falha" and inserido_confirmado:
+        if modo_rec == "somente_falha" and inserido_confirmado:
             return
 
         duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 40))
-        overlay_flutuante.exibir_bolha_recuperacao(
-            texto=texto_limpo,
-            falha_foco=not inserido_confirmado,
-            duracao_segundos=duracao,
-            ao_clicar=self._ao_clicar_bolha_recuperacao,
-        )
+
+        if formato_rec in ("toast", "ambos") and bool(getattr(configuracoes, "exibir_toasts_nativos", True)):
+            rotulo_acao = (
+                "Clique para colar em 2s"
+                if (configuracoes.acao_clique_bolha or "copiar") == "colar_com_atraso"
+                else "Clique para copiar (Cmd+V)"
+            )
+            previa = texto_limpo.replace("\n", " ")[:36]
+            titulo_rec = (
+                "Sem foco · clique para copiar"
+                if not inserido_confirmado
+                else rotulo_acao
+            )
+            sub_rec = f"“{previa}{'...' if len(texto_limpo) > 36 else ''}”"
+            overlay_flutuante.exibir_toast(
+                titulo=titulo_rec,
+                subtitulo=sub_rec,
+                tipo="recuperacao",
+                duracao_segundos=duracao,
+                persistente=False,
+                chave_grupo=f"recuperacao_{int(time.time() * 1000)}",
+                progresso_automatico_tempo=True,
+                ao_clicar=lambda txt=texto_limpo: self._ao_clicar_bolha_recuperacao(txt),
+            )
+
+        if formato_rec in ("bolha", "ambos"):
+            overlay_flutuante.exibir_bolha_recuperacao(
+                texto=texto_limpo,
+                falha_foco=not inserido_confirmado,
+                duracao_segundos=duracao,
+                ao_clicar=self._ao_clicar_bolha_recuperacao,
+            )
 
     def _criar_retorno_estilo_overlay(self, chave_estilo: str):
         """Gera callback para trocar o estilo visual das ondas instantaneamente."""
@@ -553,6 +911,11 @@ class AplicativoBandejaVoz(rumps.App):
         duracao_segundos: float = 2.8,
         persistente: bool = False,
         chave_grupo: Optional[str] = None,
+        progresso: Optional[float] = None,
+        progresso_automatico_tempo: bool = False,
+        progresso_estimado_segundos: Optional[float] = None,
+        ao_clicar=None,
+        rotulo_progresso: Optional[str] = None,
     ) -> None:
         """Encaminha pop-ups toast emitidos pelo serviço para a pilha nativa."""
         overlay_flutuante.exibir_toast(
@@ -562,6 +925,11 @@ class AplicativoBandejaVoz(rumps.App):
             duracao_segundos=duracao_segundos,
             persistente=persistente,
             chave_grupo=chave_grupo,
+            progresso=progresso,
+            progresso_automatico_tempo=progresso_automatico_tempo,
+            progresso_estimado_segundos=progresso_estimado_segundos,
+            ao_clicar=ao_clicar,
+            rotulo_progresso=rotulo_progresso,
         )
 
     def ao_ocultar_toast_servico(self, chave_grupo: Optional[str] = None) -> None:
@@ -602,7 +970,7 @@ class AplicativoBandejaVoz(rumps.App):
                     AppKit.NSWorkspaceDidWakeNotification,
                     None,
                 )
-            self._observador_wake = obs
+            self._observador_despertar = obs
         except Exception as erro:
             print(f"[BANDEJA] Aviso ao registrar observador de despertar: {erro}")
 
@@ -762,7 +1130,7 @@ class AplicativoBandejaVoz(rumps.App):
             message=(
                 "Digite o tempo inicial de fala contínua (em segundos) antes de "
                 "iniciar o fatiamento preventivo em OGG de 30s:\n\n"
-                f"Atual: {configuracoes.inicio_fatias_segundos}s (Padrão: 40s)"
+                f"Atual: {configuracoes.inicio_fatias_segundos}s (Padrão: 30s)"
             ),
             title="Limiar de Início das Fatias",
             default_text=str(configuracoes.inicio_fatias_segundos),
@@ -841,7 +1209,7 @@ class AplicativoBandejaVoz(rumps.App):
 
             if saudavel and not falhas:
                 subtitulo = "Autoteste Concluído: 100% Saudável"
-                resumo = f"Todas as {len(etapas) or 7} etapas verificadas em {duracao}ms."
+                resumo = f"Todas as {len(etapas) or 10} etapas verificadas em {duracao}ms."
             else:
                 subtitulo = "Autoteste: Atenção Necessária"
                 lista_falhas = ", ".join(falhas) if falhas else "verifique o Painel Web"
@@ -979,6 +1347,7 @@ class AplicativoBandejaVoz(rumps.App):
             self.item_gravar.title = rotulo_gravar
             if status in ("idle", "error", "no_focus"):
                 self._atualizar_menu_recuperacao()
+                self._atualizar_resumo_chaves_menu()
 
         _despachar_para_thread_principal(_atualizar_itens_na_thread_principal)
 

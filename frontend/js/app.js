@@ -26,6 +26,9 @@ const ORDEM_ETAPAS_DIAGNOSTICO = [
   "escutador_atalho",
   "gravacao_real_teste",
   "contingencia_stt_local",
+  "roteador_byok_e_molho",
+  "pipeline_streaming_e_toasts",
+  "seguranca_local_e_segredos",
 ];
 
 const estadoPainel = {
@@ -90,10 +93,10 @@ const metricaDetalheSessoes = document.getElementById("metric-stats-detail");
 const seloResumoDiagnostico = document.getElementById("diagnostico-resumo-badge");
 const textoMetaDiagnostico = document.getElementById("diagnostico-meta-tempo");
 const botaoExecutarAutoteste = document.getElementById("btn-executar-autoteste");
-const botaoResetarCooldown = document.getElementById("btn-resetar-cooldown");
+const botaoLimparPausaGroq = document.getElementById("btn-resetar-cooldown");
 const botaoTestarLocal = document.getElementById("btn-testar-local");
 const listaMotoresDetalhe = document.getElementById("status-detalhado-motores");
-const resumoFatiasLabel = document.getElementById("resumo-fatias-label");
+const rotuloResumoFatias = document.getElementById("resumo-fatias-label");
 
 const indicadorModoEstudio = document.getElementById("mode-indicator-badge");
 const seletorModoEstudio = document.getElementById("seletor-modo-estudio");
@@ -101,9 +104,38 @@ const seletorEstiloOverlay = document.getElementById("seletor-estilo-overlay");
 const seletorEstiloToast = document.getElementById("seletor-estilo-toast");
 const botaoTestarOverlayTela = document.getElementById("btn-testar-overlay-tela");
 const botaoTestarToastsTela = document.getElementById("btn-testar-toasts-tela");
+const rapidoFormatoRecuperacao = document.getElementById("rapido-formato-recuperacao");
+const rapidoModoToastsFatias = document.getElementById("rapido-modo-toasts-fatias");
+const rapidoTemaProgressoToast = document.getElementById("rapido-tema-progresso-toast");
+const alternadorStreamingRapido = document.getElementById("toggle-streaming-rapido");
+const textoStatusStreaming = document.getElementById("streaming-status-text");
 const gradeTons = document.getElementById("tones-selector-grid");
 const alternadorTraducaoIngles = document.getElementById("toggle-translate-en");
 const textoStatusTraducao = document.getElementById("translate-status-text");
+
+// Referências BYOK Groq (Aba Saúde & Motores)
+const resumoByokSubtitulo = document.getElementById("resumo-byok-subtitulo");
+const botaoLiberarMolhoByok = document.getElementById("btn-liberar-molho-byok");
+const botaoAbrirFormChave = document.getElementById("btn-abrir-form-chave");
+const botaoFecharFormChave = document.getElementById("btn-fechar-form-chave");
+const painelCadastroChave = document.getElementById("painel-cadastro-chave");
+const campoNovaChaveApelido = document.getElementById("nova-chave-apelido");
+const campoNovaChaveApi = document.getElementById("nova-chave-api");
+const campoNovaChaveTestar = document.getElementById("nova-chave-testar");
+const botaoConfirmarNovaChave = document.getElementById("btn-confirmar-nova-chave");
+const campoLoteChavesTexto = document.getElementById("lote-chaves-texto");
+const botaoImportarLoteChaves = document.getElementById("btn-importar-lote-chaves");
+const elementoListaChavesByok = document.getElementById("lista-chaves-byok");
+const secaoByokGroq = document.getElementById("secao-byok-groq");
+const byokModoRoteamento = document.getElementById("byok-modo-roteamento");
+const byokEstrategiaRoteamento = document.getElementById("byok-estrategia-roteamento");
+const byokErrosMolho = document.getElementById("byok-erros-molho");
+const byokDegrausMolho = document.getElementById("byok-degraus-molho");
+const byokDiasAlerta = document.getElementById("byok-dias-alerta");
+const byokAlertasDia = document.getElementById("byok-alertas-dia");
+const byokMolho429 = document.getElementById("byok-molho-429");
+const byokLocalEmergencia = document.getElementById("byok-local-emergencia");
+const botaoSalvarRegrasByok = document.getElementById("btn-salvar-regras-byok");
 
 const botaoMicrofonePrincipal = document.getElementById("btn-hero-mic");
 const cronometroGravacao = document.getElementById("recording-timer");
@@ -128,18 +160,31 @@ const campoGramatica = document.getElementById("setting-grammar");
 const campoAdicionarCursor = document.getElementById("setting-append");
 const campoCacaCampo = document.getElementById("setting-auto-hunt");
 const campoCliqueFoco = document.getElementById("setting-click-focus");
-const campoNoFocusModal = document.getElementById("setting-no-focus-modal");
-const campoNativeToasts = document.getElementById("setting-native-toasts");
+const campoModalSemFoco = document.getElementById("setting-no-focus-modal");
+const campoToastsNativos = document.getElementById("setting-native-toasts");
 const campoMetodoInsercao = document.getElementById("setting-insertion-method");
-const campoLocalWhisper = document.getElementById("setting-local-whisper");
+const campoModeloWhisperLocal = document.getElementById("setting-local-whisper");
 const campoAutoinicio = document.getElementById("setting-autostart");
 const campoBackupFatias = document.getElementById("setting-chunk-backup");
 const campoInicioFatias = document.getElementById("setting-chunk-start");
+const campoDuracaoFatia = document.getElementById("setting-chunk-seconds");
 const campoSobreposicao = document.getElementById("setting-chunk-overlap");
 const campoMaxTentativas = document.getElementById("setting-max-retries");
 const campoParadaSilencio = document.getElementById("setting-silence-stop");
 const campoBolhaSegundos = document.getElementById("setting-bubble-seconds");
 const campoAutoReiniciar = document.getElementById("setting-auto-restart");
+const campoTranscricaoProgressiva = document.getElementById("setting-progressive-transcription");
+const campoInsercaoProgressiva = document.getElementById("setting-progressive-insertion");
+const campoReescritaProgressiva = document.getElementById("setting-progressive-rewrite");
+const campoFormatoRecuperacao = document.getElementById("setting-recovery-format");
+const campoModoRecuperacao = document.getElementById("setting-recovery-mode");
+const campoAcaoCliqueRecuperacao = document.getElementById("setting-recovery-click");
+const campoModoToastsFatias = document.getElementById("setting-chunk-toasts-mode");
+const campoMaxToastsVisiveis = document.getElementById("setting-max-toasts");
+const campoTemaProgressoToast = document.getElementById("setting-toast-progress-theme");
+const campoBarraProgressoToast = document.getElementById("setting-toast-progress-enabled");
+const campoRetencaoAudios = document.getElementById("setting-audio-retention");
+const botaoLimparAudiosAntigos = document.getElementById("btn-limpar-audios-antigos");
 const campoAtalho = document.getElementById("setting-hotkey");
 const campoIdioma = document.getElementById("setting-language");
 const campoModeloStt = document.getElementById("setting-stt-model");
@@ -147,6 +192,11 @@ const campoModeloLlm = document.getElementById("setting-llm-model");
 const botaoSalvarAjustes = document.getElementById("btn-save-settings");
 const botaoRestaurarAjustes = document.getElementById("btn-reset-settings");
 const conteinerNotificacoes = document.getElementById("toast-container");
+const anunciadorAcessivel = document.getElementById("anunciador-acessivel");
+
+let chavesByokEmCache = [];
+let formularioAjustesSujo = false;
+let formularioByokSujo = false;
 
 document.addEventListener("DOMContentLoaded", () => {
   configurarOuvintesEventos();
@@ -155,6 +205,15 @@ document.addEventListener("DOMContentLoaded", () => {
   carregarStatus(false);
   carregarHistorico(false, true);
   conectarFluxoEventosTempoReal();
+
+  const aplicarHashAba = () => {
+    if (window.location.hash === "#saude") {
+      const botaoSaude = document.getElementById("aba-btn-saude");
+      if (botaoSaude) ativarAba(botaoSaude);
+    }
+  };
+  aplicarHashAba();
+  window.addEventListener("hashchange", aplicarHashAba);
 
   window.addEventListener("resize", redimensionarCanvasAltaDefinicao);
   setInterval(() => {
@@ -167,14 +226,39 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function configurarOuvintesEventos() {
   botaoAtualizarTudo?.addEventListener("click", () => {
+    formularioAjustesSujo = false;
+    formularioByokSujo = false;
     carregarStatus(false);
     carregarHistorico(false, true);
     exibirNotificacao("Dados sincronizados.", "info");
   });
 
   botaoExecutarAutoteste?.addEventListener("click", executarAutotesteAgora);
-  botaoResetarCooldown?.addEventListener("click", resetarCooldownGroq);
+  botaoLimparPausaGroq?.addEventListener("click", limparPausaGroq);
   botaoTestarLocal?.addEventListener("click", testarMotorLocal);
+
+  // Protege edições não salvas contra sobrescrita durante o polling de 4.5s
+  formularioConfiguracoes?.addEventListener("input", () => {
+    formularioAjustesSujo = true;
+    atualizarRotuloBotaoLimpeza();
+  });
+  formularioConfiguracoes?.addEventListener("change", () => {
+    formularioAjustesSujo = true;
+    atualizarRotuloBotaoLimpeza();
+  });
+  [
+    byokModoRoteamento,
+    byokEstrategiaRoteamento,
+    byokErrosMolho,
+    byokDegrausMolho,
+    byokDiasAlerta,
+    byokAlertasDia,
+    byokMolho429,
+    byokLocalEmergencia,
+  ].forEach((controle) => {
+    controle?.addEventListener("input", () => { formularioByokSujo = true; });
+    controle?.addEventListener("change", () => { formularioByokSujo = true; });
+  });
 
   botoesAbas.forEach((botao, indice) => {
     botao.addEventListener("click", () => ativarAba(botao));
@@ -223,10 +307,60 @@ function configurarOuvintesEventos() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ toast_style: estiloToastAtivo }),
       });
-      exibirNotificacao("Escadinha de 3 toasts disparada no canto superior direito.", "sucesso");
+      exibirNotificacao("Prédio de 5 toasts + barra semáforo disparado na tela.", "sucesso");
     } catch (erro) {
       exibirNotificacao(`Erro no teste de toasts: ${erro.message}`, "erro");
     }
+  });
+
+  rapidoFormatoRecuperacao?.addEventListener("change", (e) => {
+    enviarAjusteRapido({ recovery_notification_format: e.target.value }, "Formato de recuperação atualizado.");
+  });
+
+  rapidoModoToastsFatias?.addEventListener("change", (e) => {
+    enviarAjusteRapido({ chunk_toasts_mode: e.target.value }, "Modo de toasts por parte atualizado.");
+  });
+
+  rapidoTemaProgressoToast?.addEventListener("change", (e) => {
+    enviarAjusteRapido({ toast_progress_color_theme: e.target.value }, "Paleta da barra de progresso atualizada.");
+  });
+
+  alternadorStreamingRapido?.addEventListener("change", (e) => {
+    const ativo = Boolean(e.target.checked);
+    enviarAjusteRapido(
+      {
+        progressive_transcription_enabled: ativo,
+        progressive_insertion_enabled: ativo,
+      },
+      ativo ? "Streaming progressivo por fatias ativado." : "Streaming progressivo desativado."
+    );
+  });
+
+  // Eventos BYOK Groq
+  botaoAbrirFormChave?.addEventListener("click", () => {
+    if (painelCadastroChave) painelCadastroChave.hidden = !painelCadastroChave.hidden;
+  });
+  botaoFecharFormChave?.addEventListener("click", () => {
+    if (painelCadastroChave) painelCadastroChave.hidden = true;
+  });
+  botaoConfirmarNovaChave?.addEventListener("click", adicionarChaveGroqPainel);
+  botaoImportarLoteChaves?.addEventListener("click", importarLoteChavesPainel);
+  botaoLiberarMolhoByok?.addEventListener("click", () => liberarMolhoChaveByok(null));
+  botaoSalvarRegrasByok?.addEventListener("click", salvarRegrasByok);
+  botaoLimparAudiosAntigos?.addEventListener("click", limparAudiosAntigosPainel);
+
+  elementoListaChavesByok?.addEventListener("click", (evento) => {
+    const botao = evento.target.closest("[data-acao-chave]");
+    if (!botao) return;
+    const acao = botao.dataset.acaoChave;
+    const idChave = botao.dataset.idChave;
+    if (!idChave) return;
+    if (acao === "testar") testarChaveByok(idChave, botao);
+    else if (acao === "liberar") liberarMolhoChaveByok(idChave);
+    else if (acao === "alternar") alternarAtivaChaveByok(idChave, botao.dataset.ativa === "true");
+    else if (acao === "remover") removerChaveByok(idChave);
+    else if (acao === "subir") moverPrioridadeChaveByok(idChave, -1);
+    else if (acao === "descer") moverPrioridadeChaveByok(idChave, 1);
   });
 
   gradeTons?.addEventListener("click", (evento) => {
@@ -417,6 +551,7 @@ async function carregarStatus(emSegundoPlano = false) {
     atualizarInterfaceStatus(dados);
     if (dados.daemon_state) aplicarEstadoTempoRealDaemon(dados.daemon_state);
     if (dados.providers_status) renderizarStatusMotores(dados.providers_status);
+    if (dados.groq_byok) renderizarPainelByok(dados.groq_byok);
     if (dados.startup_diagnostics) renderizarPainelDiagnostico(dados.startup_diagnostics, dados.permissions);
     else if (!emSegundoPlano) carregarDiagnostico();
   } catch {
@@ -450,7 +585,7 @@ async function executarAutotesteAgora() {
     carregarStatus(true);
     exibirNotificacao(
       relatorio.ok
-        ? `Bateria aprovada: 7/7 etapas OK (${relatorio.duracao_ms || 0}ms).`
+        ? `Bateria aprovada: ${ORDEM_ETAPAS_DIAGNOSTICO.length}/${ORDEM_ETAPAS_DIAGNOSTICO.length} etapas OK (${relatorio.duracao_ms || 0}ms).`
         : "Bateria concluída com alertas — revise os cartões.",
       relatorio.ok ? "sucesso" : "alerta"
     );
@@ -460,20 +595,306 @@ async function executarAutotesteAgora() {
     if (botaoExecutarAutoteste) {
       botaoExecutarAutoteste.disabled = false;
       const span = botaoExecutarAutoteste.querySelector("span");
-      if (span) span.textContent = "Executar bateria (7 testes)";
+      if (span) span.textContent = "Executar bateria (10 testes)";
     }
   }
 }
 
-async function resetarCooldownGroq() {
+async function enviarAjusteRapido(carga, mensagemSucesso) {
+  try {
+    const resposta = await fetch(`${BASE_API}/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(carga),
+    });
+    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+    const dados = await resposta.json();
+    estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados };
+    atualizarInterfaceStatus(estadoPainel.configuracoes);
+    exibirNotificacao(mensagemSucesso, "sucesso");
+  } catch (erro) {
+    exibirNotificacao(`Erro ao atualizar preferência: ${erro.message}`, "erro");
+  }
+}
+
+async function salvarRegrasByok() {
+  const degraus = (byokDegrausMolho?.value || "10, 30, 120, 1200")
+    .split(/[,;]+/)
+    .map((x) => parseInt(x.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n >= 1);
+
+  const carga = {
+    groq_routing_mode: byokModoRoteamento?.value || "roteamento_byok",
+    groq_routing_strategy: byokEstrategiaRoteamento?.value || "prioridade",
+    groq_errors_before_cooldown: Math.max(1, parseInt(byokErrosMolho?.value || "2", 10) || 2),
+    groq_cooldown_steps_minutes: degraus.length ? degraus : [10, 30, 120, 1200],
+    groq_key_alert_after_days: Math.max(1, parseInt(byokDiasAlerta?.value || "1", 10) || 1),
+    groq_key_alerts_per_day: Math.max(0, parseInt(byokAlertasDia?.value || "2", 10) || 0),
+    groq_immediate_cooldown_on_429: Boolean(byokMolho429?.checked),
+    local_emergency_only: Boolean(byokLocalEmergencia?.checked),
+  };
+  await enviarAjusteRapido(carga, "Regras de roteamento BYOK e molho salvas.");
+  formularioByokSujo = false;
+  carregarStatus(true);
+}
+
+function atualizarRotuloBotaoLimpeza() {
+  if (!botaoLimparAudiosAntigos) return;
+  const valorDigitado = parseInt(campoRetencaoAudios?.value || "0", 10) || 0;
+  const diasEfetivos = valorDigitado > 0 ? valorDigitado : 30;
+  botaoLimparAudiosAntigos.textContent = `Limpar > ${diasEfetivos} dias`;
+}
+
+async function adicionarChaveGroqPainel() {
+  const chaveApi = (campoNovaChaveApi?.value || "").trim();
+  const apelido = (campoNovaChaveApelido?.value || "").trim();
+  const testarAntes = Boolean(campoNovaChaveTestar?.checked);
+  if (!chaveApi) {
+    exibirNotificacao("Informe a chave API Groq (gsk_...).", "alerta");
+    return;
+  }
+  if (botaoConfirmarNovaChave) botaoConfirmarNovaChave.disabled = true;
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: chaveApi, label: apelido, enabled: true, test_first: testarAntes }),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) throw new Error(dados.detail || `HTTP ${resp.status}`);
+    if (campoNovaChaveApi) campoNovaChaveApi.value = "";
+    if (campoNovaChaveApelido) campoNovaChaveApelido.value = "";
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    const msgTeste = dados.teste ? ` (${dados.teste.ok ? "teste OK" : dados.teste.detalhe})` : "";
+    exibirNotificacao(`Chave adicionada ao cofre local${msgTeste}.`, dados.teste && !dados.teste.ok ? "alerta" : "sucesso");
+    carregarStatus(true);
+  } catch (erro) {
+    exibirNotificacao(`Falha ao adicionar chave: ${erro.message}`, "erro");
+  } finally {
+    if (botaoConfirmarNovaChave) botaoConfirmarNovaChave.disabled = false;
+  }
+}
+
+async function importarLoteChavesPainel() {
+  const linhas = (campoLoteChavesTexto?.value || "").trim();
+  if (!linhas) {
+    exibirNotificacao("Cole ao menos uma chave para importar.", "alerta");
+    return;
+  }
+  if (botaoImportarLoteChaves) botaoImportarLoteChaves.disabled = true;
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/importar-lote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: linhas }),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) throw new Error(dados.detail || `HTTP ${resp.status}`);
+    if (campoLoteChavesTexto) campoLoteChavesTexto.value = "";
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    exibirNotificacao(
+      `Importação concluída: ${dados.adicionadas || 0} adicionada(s), ${dados.ignoradas || 0} ignorada(s).`,
+      (dados.adicionadas || 0) > 0 ? "sucesso" : "alerta"
+    );
+    carregarStatus(true);
+  } catch (erro) {
+    exibirNotificacao(`Erro na importação: ${erro.message}`, "erro");
+  } finally {
+    if (botaoImportarLoteChaves) botaoImportarLoteChaves.disabled = false;
+  }
+}
+
+async function testarChaveByok(idChave, botao) {
+  if (botao) {
+    botao.disabled = true;
+    botao.textContent = "Testando...";
+  }
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/${encodeURIComponent(idChave)}/testar`, { method: "POST" });
+    const dados = await resp.json();
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    exibirNotificacao(dados.detalhe || (dados.ok ? "Chave OK." : "Chave falhou."), dados.ok ? "sucesso" : "erro");
+    carregarStatus(true);
+  } catch (erro) {
+    exibirNotificacao(`Erro ao testar chave: ${erro.message}`, "erro");
+  } finally {
+    if (botao) {
+      botao.disabled = false;
+      botao.textContent = "Testar";
+    }
+  }
+}
+
+async function liberarMolhoChaveByok(idChave) {
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/liberar-molho`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(idChave ? { id_chave: idChave } : {}),
+    });
+    const dados = await resp.json();
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    if (dados.providers_status) renderizarStatusMotores(dados.providers_status);
+    exibirNotificacao(`Molho liberado (${dados.liberadas || 0} chave(s)).`, "sucesso");
+  } catch (erro) {
+    exibirNotificacao(`Erro ao liberar molho: ${erro.message}`, "erro");
+  }
+}
+
+async function alternarAtivaChaveByok(idChave, estaAtiva) {
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/${encodeURIComponent(idChave)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !estaAtiva }),
+    });
+    const dados = await resp.json();
+    if (!resp.ok) throw new Error(dados.detail || `HTTP ${resp.status}`);
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    exibirNotificacao(!estaAtiva ? "Chave ativada no roteador." : "Chave pausada.", "info");
+    carregarStatus(true);
+  } catch (erro) {
+    exibirNotificacao(`Erro ao atualizar chave: ${erro.message}`, "erro");
+  }
+}
+
+async function removerChaveByok(idChave) {
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/${encodeURIComponent(idChave)}`, { method: "DELETE" });
+    const dados = await resp.json();
+    if (!resp.ok) throw new Error(dados.detail || `HTTP ${resp.status}`);
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    exibirNotificacao("Chave removida do cofre local.", "info");
+    carregarStatus(true);
+  } catch (erro) {
+    exibirNotificacao(erro.message, "alerta");
+  }
+}
+
+async function moverPrioridadeChaveByok(idChave, delta) {
+  const ids = chavesByokEmCache.map((c) => c.id_chave);
+  const idx = ids.indexOf(idChave);
+  const novoIdx = idx + delta;
+  if (idx < 0 || novoIdx < 0 || novoIdx >= ids.length) return;
+  [ids[idx], ids[novoIdx]] = [ids[novoIdx], ids[idx]];
+  try {
+    const resp = await fetch(`${BASE_API}/chaves-groq/reordenar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ order: ids }),
+    });
+    const dados = await resp.json();
+    if (dados.resumo) renderizarPainelByok(dados.resumo);
+    exibirNotificacao("Ordem de prioridade atualizada.", "sucesso");
+  } catch (erro) {
+    exibirNotificacao(`Erro ao reordenar: ${erro.message}`, "erro");
+  }
+}
+
+async function limparAudiosAntigosPainel() {
+  if (botaoLimparAudiosAntigos) botaoLimparAudiosAntigos.disabled = true;
+  try {
+    const valorDigitado = parseInt(campoRetencaoAudios?.value || "0", 10) || 0;
+    const dias = valorDigitado > 0 ? valorDigitado : 30;
+    const resposta = await fetch(`${BASE_API}/manutencao/limpar-audios-antigos`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ days: dias }),
+    });
+    const dados = await resposta.json();
+    exibirNotificacao(
+      `Limpeza segura (> ${dados.dias}d): ${dados.arquivos_removidos} arquivo(s) removido(s) (${dados.megabytes_liberados} MB).`,
+      "sucesso"
+    );
+  } catch (erro) {
+    exibirNotificacao(`Erro na limpeza: ${erro.message}`, "erro");
+  } finally {
+    if (botaoLimparAudiosAntigos) botaoLimparAudiosAntigos.disabled = false;
+  }
+}
+
+function renderizarPainelByok(resumo) {
+  if (!resumo || typeof resumo !== "object") return;
+  chavesByokEmCache = Array.isArray(resumo.chaves) ? resumo.chaves : [];
+
+  if (resumoByokSubtitulo) {
+    const modoTxt = resumo.modo_roteamento === "unica" ? "Conta Única" : "Roteamento Automático BYOK";
+    const degrausTxt = (resumo.degraus_molho_minutos || [10, 30, 120, 1200]).map((m) => (m >= 60 ? `${Math.round(m / 60)}h` : `${m}m`)).join(" → ");
+    resumoByokSubtitulo.textContent = `${modoTxt} · ${resumo.chaves_disponiveis || 0}/${resumo.chaves_no_escopo ?? resumo.chaves_ativas ?? 0} pronta(s) · ${resumo.chaves_em_molho || 0} de molho · Escada: ${degrausTxt}.`;
+  }
+
+  if (!formularioByokSujo) {
+    const focado = document.activeElement;
+    if (byokModoRoteamento && focado !== byokModoRoteamento) byokModoRoteamento.value = resumo.modo_roteamento || "roteamento_byok";
+    if (byokEstrategiaRoteamento && focado !== byokEstrategiaRoteamento) byokEstrategiaRoteamento.value = resumo.estrategia_roteamento || "prioridade";
+    if (byokErrosMolho && focado !== byokErrosMolho) byokErrosMolho.value = resumo.erros_para_molho ?? 2;
+    if (byokDegrausMolho && focado !== byokDegrausMolho) byokDegrausMolho.value = (resumo.degraus_molho_minutos || [10, 30, 120, 1200]).join(", ");
+    if (byokDiasAlerta && focado !== byokDiasAlerta) byokDiasAlerta.value = resumo.dias_alerta_chave_falha ?? 1;
+    if (byokAlertasDia && focado !== byokAlertasDia) byokAlertasDia.value = resumo.alertas_chave_por_dia ?? 2;
+    if (byokMolho429) byokMolho429.checked = resumo.molho_imediato_em_429 !== false;
+  }
+
+  if (!elementoListaChavesByok) return;
+  if (chavesByokEmCache.length === 0) {
+    elementoListaChavesByok.innerHTML = `<div class="empty-state"><p>Nenhuma chave Groq cadastrada. Clique em <strong>+ Adicionar chave</strong> para configurar o roteamento BYOK.</p></div>`;
+    return;
+  }
+
+  elementoListaChavesByok.innerHTML = chavesByokEmCache.map((c, idx) => {
+    const idSeg = escaparHtml(c.id_chave);
+    const seloStatus = c.status === "pronta"
+      ? `<span class="badge badge-success">✓ Pronta</span>`
+      : c.status === "molho"
+        ? `<span class="badge badge-warning">⏳ De molho · N${c.nivel_molho || 1}</span>`
+        : c.status === "alerta_persistente"
+          ? `<span class="badge badge-error">⚠ Falha &gt;1d</span>`
+          : `<span class="badge badge-neutral">⏸ Pausada</span>`;
+    const seloOrigem = c.origem === "ambiente"
+      ? `<span class="badge badge-neutral">CLI / Env</span>`
+      : `<span class="badge badge-neutral">Cofre local</span>`;
+    const barraMolho = c.em_molho
+      ? `<progress class="progresso-molho" value="${Math.round((c.molho_progresso || 0) * 100)}" max="100" aria-label="Progresso de recuperação do molho de ${escaparHtml(c.apelido)}"></progress>`
+      : "";
+
+    return `
+      <article class="cartao-chave-byok estado-${escaparHtml(c.status || "pronta")}">
+        <div class="chave-topo">
+          <div class="chave-identidade">
+            <span class="chave-ordem">#${idx + 1}</span>
+            <strong>${escaparHtml(c.apelido)}</strong>
+            <span class="chave-mascara">${escaparHtml(c.chave_mascarada)}</span>
+            ${seloStatus}
+            ${seloOrigem}
+          </div>
+          <div class="chave-acoes">
+            <button type="button" class="btn btn-ghost btn-sm" data-acao-chave="subir" data-id-chave="${idSeg}" ${idx === 0 ? "disabled" : ""} aria-label="Aumentar prioridade">↑</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-acao-chave="descer" data-id-chave="${idSeg}" ${idx === chavesByokEmCache.length - 1 ? "disabled" : ""} aria-label="Diminuir prioridade">↓</button>
+            <button type="button" class="btn btn-outline btn-sm" data-acao-chave="testar" data-id-chave="${idSeg}">Testar</button>
+            ${c.em_molho ? `<button type="button" class="btn btn-outline btn-sm" data-acao-chave="liberar" data-id-chave="${idSeg}">Liberar</button>` : ""}
+            <button type="button" class="btn btn-outline btn-sm" data-acao-chave="alternar" data-id-chave="${idSeg}" data-ativa="${c.ativa ? "true" : "false"}">${c.ativa ? "Pausar" : "Ativar"}</button>
+            ${c.origem === "painel" ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-acao-chave="remover" data-id-chave="${idSeg}">Excluir</button>` : ""}
+          </div>
+        </div>
+        ${barraMolho}
+        <div class="chave-rodape">
+          <span>${escaparHtml(c.detalhe || "")}${c.ultimo_erro_motivo ? ` · Último erro: ${escaparHtml(c.ultimo_erro_motivo)}` : ""}</span>
+          <span>✓ ${c.total_sucessos || 0} · ✕ ${c.total_erros || 0} · 429: ${c.total_429 || 0}</span>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+async function limparPausaGroq() {
   try {
     const resposta = await fetch(`${BASE_API}/provedores/resetar-cooldown`, { method: "POST" });
     if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
     const dados = await resposta.json();
     if (dados.providers_status) renderizarStatusMotores(dados.providers_status);
-    exibirNotificacao("Cooldown da Groq resetado.", "sucesso");
+    carregarStatus(true);
+    exibirNotificacao("Cooldown e molho da Groq liberados.", "sucesso");
   } catch (erro) {
-    exibirNotificacao(`Falha ao resetar cooldown: ${erro.message}`, "erro");
+    exibirNotificacao(`Falha ao liberar pausa: ${erro.message}`, "erro");
   }
 }
 
@@ -622,17 +1043,29 @@ async function salvarConfiguracoes(evento) {
     append_at_cursor: Boolean(campoAdicionarCursor?.checked),
     auto_hunt_input: Boolean(campoCacaCampo?.checked),
     click_to_focus_input: Boolean(campoCliqueFoco?.checked),
-    no_focus_modal_alert: Boolean(campoNoFocusModal?.checked),
-    native_toasts_enabled: Boolean(campoNativeToasts?.checked),
+    no_focus_modal_alert: Boolean(campoModalSemFoco?.checked),
+    native_toasts_enabled: Boolean(campoToastsNativos?.checked),
     insertion_method: campoMetodoInsercao?.value || "clipboard_paste",
-    local_whisper_model: campoLocalWhisper?.value || "auto",
+    local_whisper_model: campoModeloWhisperLocal?.value || "auto",
     auto_start_login: Boolean(campoAutoinicio?.checked),
     chunk_backup_enabled: Boolean(campoBackupFatias?.checked),
     chunk_start_seconds: Math.max(5, parseInt(campoInicioFatias?.value || "30", 10) || 30),
+    chunk_seconds: Math.max(5, parseInt(campoDuracaoFatia?.value || "30", 10) || 30),
     chunk_overlap_seconds: Math.max(0, parseFloat(campoSobreposicao?.value || "1") || 0),
     provider_max_retries: Math.max(1, parseInt(campoMaxTentativas?.value || "3", 10) || 3),
     silence_auto_stop_seconds: Math.max(10, parseInt(campoParadaSilencio?.value || "120", 10) || 120),
+    progressive_transcription_enabled: Boolean(campoTranscricaoProgressiva?.checked),
+    progressive_insertion_enabled: Boolean(campoInsercaoProgressiva?.checked),
+    progressive_rewrite_enabled: Boolean(campoReescritaProgressiva?.checked),
+    recovery_notification_format: campoFormatoRecuperacao?.value || "toast",
+    recovery_bubble_mode: campoModoRecuperacao?.value || "sempre",
+    recovery_bubble_click_action: campoAcaoCliqueRecuperacao?.value || "copiar",
     recovery_bubble_seconds: Math.max(10, parseInt(campoBolhaSegundos?.value || "40", 10) || 40),
+    chunk_toasts_mode: campoModoToastsFatias?.value || "individual",
+    max_visible_toasts: Math.max(1, Math.min(8, parseInt(campoMaxToastsVisiveis?.value || "5", 10) || 5)),
+    toast_progress_color_theme: campoTemaProgressoToast?.value || "semaforo",
+    toast_progress_bar_enabled: Boolean(campoBarraProgressoToast?.checked),
+    audio_retention_days: Math.max(0, parseInt(campoRetencaoAudios?.value || "0", 10) || 0),
     auto_restart_error_threshold: Math.max(2, parseInt(campoAutoReiniciar?.value || "3", 10) || 3),
     hotkey: campoAtalho?.value || "Alt",
     language: campoIdioma?.value || "pt",
@@ -648,6 +1081,7 @@ async function salvarConfiguracoes(evento) {
     });
     if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
     const dados = await resposta.json();
+    formularioAjustesSujo = false;
     estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados, autostart_installed: carga.auto_start_login };
     atualizarInterfaceStatus(estadoPainel.configuracoes);
     exibirNotificacao("Preferências salvas.", "sucesso");
@@ -669,6 +1103,8 @@ async function restaurarPadroes() {
     click_to_focus_input: true,
     no_focus_modal_alert: false,
     native_toasts_enabled: true,
+    overlay_style: "ondas_fluida",
+    toast_style: "escadinha_gaveta",
     insertion_method: "clipboard_paste",
     local_whisper_model: "auto",
     auto_start_login: true,
@@ -676,6 +1112,25 @@ async function restaurarPadroes() {
     chunk_start_seconds: 30,
     chunk_seconds: 30,
     chunk_overlap_seconds: 1.0,
+    progressive_transcription_enabled: true,
+    progressive_insertion_enabled: true,
+    progressive_rewrite_enabled: true,
+    recovery_notification_format: "toast",
+    recovery_bubble_mode: "sempre",
+    recovery_bubble_click_action: "copiar",
+    chunk_toasts_mode: "individual",
+    toast_progress_bar_enabled: true,
+    toast_progress_color_theme: "semaforo",
+    max_visible_toasts: 5,
+    groq_routing_mode: "roteamento_byok",
+    groq_routing_strategy: "prioridade",
+    groq_errors_before_cooldown: 2,
+    groq_immediate_cooldown_on_429: true,
+    groq_cooldown_steps_minutes: [10, 30, 120, 1200],
+    groq_key_alert_after_days: 1,
+    groq_key_alerts_per_day: 2,
+    local_emergency_only: true,
+    audio_retention_days: 0,
     provider_max_retries: 3,
     silence_auto_stop_seconds: 120,
     recovery_bubble_seconds: 40,
@@ -692,7 +1147,12 @@ async function restaurarPadroes() {
       body: JSON.stringify(padroes),
     });
     if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
-    atualizarInterfaceStatus(await resposta.json());
+    const dados = await resposta.json();
+    formularioAjustesSujo = false;
+    formularioByokSujo = false;
+    estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados };
+    atualizarInterfaceStatus(estadoPainel.configuracoes);
+    await carregarStatus(true);
     exibirNotificacao("Padrões restaurados.", "info");
   } catch (erro) {
     exibirNotificacao(`Erro ao restaurar padrões: ${erro.message}`, "erro");
@@ -758,18 +1218,30 @@ function atualizarInterfaceStatus(dados) {
   sincronizarSeletoresModoAcionamento(modoAtivo);
   sincronizarSeletoresVisuais(dados.overlay_style || "ondas_fluida", dados.toast_style || "escadinha_gaveta");
 
-  if (resumoFatiasLabel) {
+  if (rotuloResumoFatias) {
     const seg = dados.chunk_seconds || 30;
     const ov = dados.chunk_overlap_seconds ?? 1;
     const tent = dados.provider_max_retries || 3;
-    resumoFatiasLabel.textContent = `Fatias de ${seg}s (±${ov}s overlap) · ${tent} tentativas por motor`;
+    rotuloResumoFatias.textContent = `Fatias de ${seg}s (±${ov}s overlap) · ${tent} tentativas por motor`;
   }
 
+  const motorEfetivo = dados.daemon_state?.provedor_ativo_efetivo || dados.active_provider || "groq";
+  const motorMostrar = motorEfetivo !== "none" ? motorEfetivo : (dados.active_provider || "groq");
   if (metricaProvedor) {
-    const ultimo = dados.daemon_state?.provedor_ativo_efetivo || dados.active_provider || "groq";
-    metricaProvedor.textContent = formatarNomeProvedor(ultimo !== "none" ? ultimo : (dados.active_provider || "groq"));
+    metricaProvedor.textContent = formatarNomeProvedor(motorMostrar);
   }
-  if (metricaProvedorSub) metricaProvedorSub.textContent = dados.groq_stt_model || "whisper-large-v3-turbo";
+  if (metricaProvedorSub) {
+    const baseMotor = String(motorMostrar).split(":")[0];
+    if (baseMotor === "whisper_local") {
+      metricaProvedorSub.textContent = `Local: ${dados.local_whisper_model || "auto"}`;
+    } else if (baseMotor === "apple_speech") {
+      metricaProvedorSub.textContent = "Offline nativo macOS";
+    } else if (baseMotor === "sensevoice") {
+      metricaProvedorSub.textContent = "SenseVoice local";
+    } else {
+      metricaProvedorSub.textContent = dados.groq_stt_model || "whisper-large-v3-turbo";
+    }
+  }
 
   const tomAtual = dados.tone || "verbatim";
   if (metricaTomAtivo) metricaTomAtivo.textContent = capitalizarTexto(tomAtual);
@@ -797,27 +1269,64 @@ function atualizarInterfaceStatus(dados) {
   atualizarCartaoEstatisticas(dados.stats || {});
 
   const focado = document.activeElement;
-  if (campoGramatica) campoGramatica.checked = Boolean(dados.grammar_correction);
-  if (campoAdicionarCursor) campoAdicionarCursor.checked = Boolean(dados.append_at_cursor);
-  if (campoCacaCampo) campoCacaCampo.checked = dados.auto_hunt_input !== false;
-  if (campoCliqueFoco) campoCliqueFoco.checked = dados.click_to_focus_input !== false;
-  if (campoNoFocusModal) campoNoFocusModal.checked = Boolean(dados.no_focus_modal_alert);
-  if (campoNativeToasts) campoNativeToasts.checked = dados.native_toasts_enabled !== false;
-  if (campoBackupFatias) campoBackupFatias.checked = dados.chunk_backup_enabled !== false;
-  if (campoAutoinicio) campoAutoinicio.checked = typeof dados.autostart_installed === "boolean" ? dados.autostart_installed : dados.auto_start_login !== false;
+  const transcAtiva = dados.progressive_transcription_enabled !== false;
+  const insercAtiva = dados.progressive_insertion_enabled !== false;
+  if (alternadorStreamingRapido) {
+    alternadorStreamingRapido.checked = transcAtiva && insercAtiva;
+    alternadorStreamingRapido.indeterminate = transcAtiva && !insercAtiva;
+    if (textoStatusStreaming) {
+      textoStatusStreaming.textContent =
+        transcAtiva && insercAtiva
+          ? "Ativado (ao vivo)"
+          : transcAtiva
+            ? "Parcial (só transcrição)"
+            : "Desativado";
+      textoStatusStreaming.classList.toggle("active", transcAtiva);
+    }
+  }
+  if (rapidoFormatoRecuperacao && focado !== rapidoFormatoRecuperacao) rapidoFormatoRecuperacao.value = dados.recovery_notification_format || "toast";
+  if (rapidoModoToastsFatias && focado !== rapidoModoToastsFatias) rapidoModoToastsFatias.value = dados.chunk_toasts_mode || "individual";
+  if (rapidoTemaProgressoToast && focado !== rapidoTemaProgressoToast) rapidoTemaProgressoToast.value = dados.toast_progress_color_theme || "semaforo";
+  if (!formularioByokSujo && byokLocalEmergencia) {
+    byokLocalEmergencia.checked = dados.local_emergency_only !== false;
+  }
 
-  if (campoMetodoInsercao && focado !== campoMetodoInsercao) campoMetodoInsercao.value = dados.insertion_method || "clipboard_paste";
-  if (campoLocalWhisper && focado !== campoLocalWhisper) campoLocalWhisper.value = dados.local_whisper_model || "auto";
-  if (campoInicioFatias && focado !== campoInicioFatias) campoInicioFatias.value = dados.chunk_start_seconds ?? 30;
-  if (campoSobreposicao && focado !== campoSobreposicao) campoSobreposicao.value = dados.chunk_overlap_seconds ?? 1;
-  if (campoMaxTentativas && focado !== campoMaxTentativas) campoMaxTentativas.value = dados.provider_max_retries ?? 3;
-  if (campoParadaSilencio && focado !== campoParadaSilencio) campoParadaSilencio.value = dados.silence_auto_stop_seconds ?? 120;
-  if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 40;
-  if (campoAutoReiniciar && focado !== campoAutoReiniciar) campoAutoReiniciar.value = dados.auto_restart_error_threshold ?? 3;
-  if (campoAtalho && focado !== campoAtalho) campoAtalho.value = dados.hotkey || "Alt";
-  if (campoIdioma && focado !== campoIdioma) campoIdioma.value = dados.language || "pt";
-  if (campoModeloStt && focado !== campoModeloStt) campoModeloStt.value = dados.groq_stt_model || "whisper-large-v3-turbo";
-  if (campoModeloLlm && focado !== campoModeloLlm) campoModeloLlm.value = dados.groq_llm_model || "qwen/qwen3.8-27b";
+  if (!formularioAjustesSujo) {
+    if (campoGramatica) campoGramatica.checked = Boolean(dados.grammar_correction);
+    if (campoAdicionarCursor) campoAdicionarCursor.checked = Boolean(dados.append_at_cursor);
+    if (campoCacaCampo) campoCacaCampo.checked = dados.auto_hunt_input !== false;
+    if (campoCliqueFoco) campoCliqueFoco.checked = dados.click_to_focus_input !== false;
+    if (campoModalSemFoco) campoModalSemFoco.checked = Boolean(dados.no_focus_modal_alert);
+    if (campoToastsNativos) campoToastsNativos.checked = dados.native_toasts_enabled !== false;
+    if (campoBackupFatias) campoBackupFatias.checked = dados.chunk_backup_enabled !== false;
+    if (campoTranscricaoProgressiva) campoTranscricaoProgressiva.checked = transcAtiva;
+    if (campoInsercaoProgressiva) campoInsercaoProgressiva.checked = insercAtiva;
+    if (campoReescritaProgressiva) campoReescritaProgressiva.checked = dados.progressive_rewrite_enabled !== false;
+    if (campoBarraProgressoToast) campoBarraProgressoToast.checked = dados.toast_progress_bar_enabled !== false;
+    if (campoAutoinicio) campoAutoinicio.checked = typeof dados.autostart_installed === "boolean" ? dados.autostart_installed : dados.auto_start_login !== false;
+
+    if (campoMetodoInsercao && focado !== campoMetodoInsercao) campoMetodoInsercao.value = dados.insertion_method || "clipboard_paste";
+    if (campoModeloWhisperLocal && focado !== campoModeloWhisperLocal) campoModeloWhisperLocal.value = dados.local_whisper_model || "auto";
+    if (campoInicioFatias && focado !== campoInicioFatias) campoInicioFatias.value = dados.chunk_start_seconds ?? 30;
+    if (campoDuracaoFatia && focado !== campoDuracaoFatia) campoDuracaoFatia.value = dados.chunk_seconds ?? 30;
+    if (campoSobreposicao && focado !== campoSobreposicao) campoSobreposicao.value = dados.chunk_overlap_seconds ?? 1;
+    if (campoMaxTentativas && focado !== campoMaxTentativas) campoMaxTentativas.value = dados.provider_max_retries ?? 3;
+    if (campoParadaSilencio && focado !== campoParadaSilencio) campoParadaSilencio.value = dados.silence_auto_stop_seconds ?? 120;
+    if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 40;
+    if (campoAutoReiniciar && focado !== campoAutoReiniciar) campoAutoReiniciar.value = dados.auto_restart_error_threshold ?? 3;
+    if (campoFormatoRecuperacao && focado !== campoFormatoRecuperacao) campoFormatoRecuperacao.value = dados.recovery_notification_format || "toast";
+    if (campoModoRecuperacao && focado !== campoModoRecuperacao) campoModoRecuperacao.value = dados.recovery_bubble_mode || "sempre";
+    if (campoAcaoCliqueRecuperacao && focado !== campoAcaoCliqueRecuperacao) campoAcaoCliqueRecuperacao.value = dados.recovery_bubble_click_action || "copiar";
+    if (campoModoToastsFatias && focado !== campoModoToastsFatias) campoModoToastsFatias.value = dados.chunk_toasts_mode || "individual";
+    if (campoTemaProgressoToast && focado !== campoTemaProgressoToast) campoTemaProgressoToast.value = dados.toast_progress_color_theme || "semaforo";
+    if (campoMaxToastsVisiveis && focado !== campoMaxToastsVisiveis) campoMaxToastsVisiveis.value = dados.max_visible_toasts ?? 5;
+    if (campoRetencaoAudios && focado !== campoRetencaoAudios) campoRetencaoAudios.value = dados.audio_retention_days ?? 0;
+    if (campoAtalho && focado !== campoAtalho) campoAtalho.value = dados.hotkey || "Alt";
+    if (campoIdioma && focado !== campoIdioma) campoIdioma.value = dados.language || "pt";
+    if (campoModeloStt && focado !== campoModeloStt) campoModeloStt.value = dados.groq_stt_model || "whisper-large-v3-turbo";
+    if (campoModeloLlm && focado !== campoModeloLlm) campoModeloLlm.value = dados.groq_llm_model || "qwen/qwen3.8-27b";
+    atualizarRotuloBotaoLimpeza();
+  }
 
   sincronizarInterfaceTraducao(Boolean(dados.translate_to_english));
 }
@@ -895,12 +1404,15 @@ function renderizarPainelDiagnostico(relatorio) {
   }
 
   ORDEM_ETAPAS_DIAGNOSTICO.forEach((chave) => {
-    const el = document.getElementById(`etapa-${chave}`);
-    if (!el) return;
+    const elementoEtapa = document.getElementById(`etapa-${chave}`);
+    if (!elementoEtapa) return;
     const info = etapas[chave] || {};
-    el.classList.remove("saude-ok", "saude-alerta", "saude-falha");
-    el.classList.add(info.ok ? "saude-ok" : (chave === "permissoes_macos" && info.microfone_ok !== false ? "saude-alerta" : "saude-falha"));
-    const p = el.querySelector(".etapa-detalhe");
+    const ehAlerta = !info.ok && chave === "permissoes_macos" && info.microfone_ok !== false;
+    elementoEtapa.classList.remove("saude-ok", "saude-alerta", "saude-falha");
+    elementoEtapa.classList.add(info.ok ? "saude-ok" : (ehAlerta ? "saude-alerta" : "saude-falha"));
+    const selo = elementoEtapa.querySelector(".etapa-status-selo");
+    if (selo) selo.textContent = info.ok ? "✓ OK" : (ehAlerta ? "⚠ Atenção" : "✕ Falha");
+    const p = elementoEtapa.querySelector(".etapa-detalhe");
     if (p) p.textContent = info.detalhe || (info.ok ? "Operacional" : "Pendente");
   });
 }
@@ -1239,14 +1751,14 @@ function desenharEstiloOnda(ctx, largura, altura, tempo, estilo, nivel, bandas) 
     const n = 11;
     const lar = Math.max(2.5, capW * 0.022);
     const esp = Math.max(3, capW * 0.024);
-    const startX = cx + capH * 0.85;
+    const inicioX = cx + capH * 0.85;
     for (let i = 0; i < n; i += 1) {
       const onda = 0.5 + 0.5 * Math.sin(tempo * 7.2 - i * 0.7);
       const alt = Math.max(4, capH * 0.18 + capH * 0.52 * Math.max(0.25, nivel) * onda);
       ctx.fillStyle = `rgba(255,255,255,${(0.65 + 0.35 * onda).toFixed(3)})`;
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(startX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
-      else ctx.rect(startX + i * (lar + esp), centroY - alt / 2, lar, alt);
+      if (ctx.roundRect) ctx.roundRect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt, lar / 2);
+      else ctx.rect(inicioX + i * (lar + esp), centroY - alt / 2, lar, alt);
       ctx.fill();
     }
     return;
@@ -1280,10 +1792,25 @@ function iniciarMotorOndasBrancas() {
   const ctx = canvasVisualizador.getContext("2d");
   if (!ctx) return;
 
-  const miniPreviews = Array.from(document.querySelectorAll(".preview-onda-canvas"));
+  const miniPrevias = Array.from(document.querySelectorAll(".preview-onda-canvas"));
+  const painelEstudio = document.getElementById("tab-studio");
+  const consultaMovimentoReduzido = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let ultimoQuadroEstatico = 0;
 
   const desenhar = (tempoMs) => {
-    const tempo = tempoMs * 0.001;
+    const movimentoReduzido = Boolean(consultaMovimentoReduzido?.matches);
+    const abaOculta = Boolean(painelEstudio?.hidden || document.hidden);
+    if (abaOculta) {
+      requestAnimationFrame(desenhar);
+      return;
+    }
+    if (movimentoReduzido && modoVisualCanvas === "idle" && (tempoMs - ultimoQuadroEstatico) < 800) {
+      requestAnimationFrame(desenhar);
+      return;
+    }
+    ultimoQuadroEstatico = tempoMs;
+
+    const tempo = movimentoReduzido ? 0.5 : tempoMs * 0.001;
     const dpr = window.devicePixelRatio || 1;
     const largura = canvasVisualizador.width / dpr;
     const altura = canvasVisualizador.height / dpr;
@@ -1332,15 +1859,14 @@ function iniciarMotorOndasBrancas() {
 
     desenharEstiloOnda(ctx, largura, altura, tempo, estiloOverlayAtivo, nivelVisualSuavizado, bandasSuavizadasCanvas);
 
-    // Anima os 5 mini-previews na galeria para escolha visual imediata
-    const nivelDemo = 0.52 + 0.38 * (0.5 + 0.5 * Math.sin(tempo * 2.6));
-    const bandasDemo = new Array(13).fill(0).map((_, i) =>
-      Math.max(0.12, Math.min(1, nivelDemo * (0.55 + 0.45 * Math.sin(tempo * 3.8 - i * 0.55))))
+    const nivelDemonstracao = movimentoReduzido ? 0.55 : (0.52 + 0.38 * (0.5 + 0.5 * Math.sin(tempo * 2.6)));
+    const bandasDemonstracao = new Array(13).fill(0).map((_, i) =>
+      Math.max(0.12, Math.min(1, nivelDemonstracao * (0.55 + 0.45 * Math.sin(tempo * 3.8 - i * 0.55))))
     );
-    miniPreviews.forEach((canvasMini) => {
+    miniPrevias.forEach((canvasMini) => {
       const ctxMini = canvasMini.getContext("2d");
       if (ctxMini) {
-        desenharEstiloOnda(ctxMini, canvasMini.width, canvasMini.height, tempo, canvasMini.dataset.estilo || "ondas_fluida", nivelDemo, bandasDemo);
+        desenharEstiloOnda(ctxMini, canvasMini.width, canvasMini.height, tempo, canvasMini.dataset.estilo || "ondas_fluida", nivelDemonstracao, bandasDemonstracao);
       }
     });
 
@@ -1420,11 +1946,148 @@ function escaparHtml(texto) {
     .replaceAll("'", "&#39;");
 }
 
-function exibirNotificacao(mensagem, tipo = "info") {
+function corSemaforoCss(progresso, tema) {
+  if (tema === "neutro") return "rgba(226, 232, 240, 0.9)";
+  if (progresso < 0.3) return "var(--verde)";
+  if (progresso < 0.7) return "var(--ambar)";
+  return "var(--vermelho)";
+}
+
+function anunciarMensagemAcessivel(mensagem, altaPrioridade = false) {
+  if (typeof document.ariaNotify === "function") {
+    try {
+      document.ariaNotify(mensagem, altaPrioridade ? { priority: "high" } : undefined);
+      return;
+    } catch {
+      // Fallback para região live abaixo
+    }
+  }
+  if (anunciadorAcessivel) {
+    anunciadorAcessivel.setAttribute("role", altaPrioridade ? "alert" : "status");
+    anunciadorAcessivel.setAttribute("aria-live", altaPrioridade ? "assertive" : "polite");
+    anunciadorAcessivel.textContent = "";
+    requestAnimationFrame(() => {
+      if (anunciadorAcessivel) anunciadorAcessivel.textContent = mensagem;
+    });
+  }
+}
+
+function exibirNotificacao(mensagem, tipo = "info", duracaoMs = 3800) {
   if (!conteinerNotificacoes) return;
-  const el = document.createElement("div");
-  el.className = `toast ${tipo}`;
-  el.textContent = mensagem;
-  conteinerNotificacoes.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  const iconeMapa = { sucesso: "✓", alerta: "⚠", erro: "✕", info: "●" };
+  const barraAtiva = estadoPainel.configuracoes.toast_progress_bar_enabled !== false;
+  const temaCor = estadoPainel.configuracoes.toast_progress_color_theme || "semaforo";
+  const maxVisiveis = Math.max(1, Math.min(8, Number(estadoPainel.configuracoes.max_visible_toasts) || 5));
+  const movimentoReduzido = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+
+  const elemento = document.createElement("div");
+  elemento.className = `toast ${tipo}${movimentoReduzido ? "" : " entrando"}${barraAtiva ? "" : " sem-progresso"}`;
+
+  const conteudo = document.createElement("div");
+  conteudo.className = "toast-conteudo";
+
+  const icone = document.createElement("span");
+  icone.className = "toast-icone";
+  icone.setAttribute("aria-hidden", "true");
+  icone.textContent = iconeMapa[tipo] || "●";
+
+  const texto = document.createElement("span");
+  texto.className = "toast-texto";
+  texto.textContent = String(mensagem || "");
+
+  conteudo.appendChild(icone);
+  conteudo.appendChild(texto);
+
+  const botaoFechar = document.createElement("button");
+  botaoFechar.type = "button";
+  botaoFechar.className = "toast-fechar";
+  botaoFechar.setAttribute("aria-label", "Fechar notificação");
+  botaoFechar.textContent = "✕";
+
+  elemento.appendChild(conteudo);
+  elemento.appendChild(botaoFechar);
+  conteinerNotificacoes.prepend(elemento);
+
+  // Respeita limite máximo de toasts empilhados no prédio
+  while (conteinerNotificacoes.children.length > maxVisiveis) {
+    conteinerNotificacoes.lastElementChild?.remove();
+  }
+
+  const suportaPopover = Object.hasOwn(HTMLElement.prototype, "popover");
+  if (suportaPopover && typeof conteinerNotificacoes.showPopover === "function") {
+    try {
+      if (!conteinerNotificacoes.matches(":popover-open")) {
+        conteinerNotificacoes.showPopover();
+      }
+      conteinerNotificacoes.classList.remove("popover-fallback");
+    } catch {
+      conteinerNotificacoes.classList.add("popover-fallback");
+    }
+  } else {
+    conteinerNotificacoes.classList.add("popover-fallback");
+  }
+
+  anunciarMensagemAcessivel(String(mensagem || ""), tipo === "erro");
+
+  if (!movimentoReduzido) {
+    requestAnimationFrame(() => elemento.classList.remove("entrando"));
+  }
+
+  let encerrado = false;
+  let pausado = false;
+  let decorrido = 0;
+  let ultimoTick = performance.now();
+
+  const fechar = (devolverFoco = false) => {
+    if (encerrado) return;
+    encerrado = true;
+    const estavaFocado = elemento.contains(document.activeElement);
+    elemento.classList.add("saindo");
+    const atrasoSaida = movimentoReduzido ? 0 : 240;
+    setTimeout(() => {
+      const proximo = elemento.nextElementSibling?.querySelector?.(".toast-fechar");
+      elemento.remove();
+      if (conteinerNotificacoes.children.length === 0) {
+        conteinerNotificacoes.classList.remove("popover-fallback");
+        if (suportaPopover && typeof conteinerNotificacoes.hidePopover === "function") {
+          try {
+            if (conteinerNotificacoes.matches(":popover-open")) {
+              conteinerNotificacoes.hidePopover();
+            }
+          } catch {
+            // Ignora se já fechado
+          }
+        }
+      }
+      if (devolverFoco && estavaFocado && proximo) proximo.focus();
+    }, atrasoSaida);
+  };
+
+  botaoFechar.addEventListener("click", () => fechar(true));
+  elemento.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") fechar(true);
+  });
+  elemento.addEventListener("mouseenter", () => { pausado = true; });
+  elemento.addEventListener("mouseleave", () => { pausado = false; ultimoTick = performance.now(); });
+  elemento.addEventListener("focusin", () => { pausado = true; });
+  elemento.addEventListener("focusout", () => { pausado = false; ultimoTick = performance.now(); });
+
+  const animarBarra = (agora) => {
+    if (encerrado) return;
+    if (!pausado) {
+      decorrido += Math.max(0, agora - ultimoTick);
+    }
+    ultimoTick = agora;
+    const p = Math.min(1, decorrido / duracaoMs);
+    if (barraAtiva) {
+      elemento.style.setProperty("--toast-progresso", `${(p * 100).toFixed(1)}%`);
+      elemento.style.setProperty("--toast-cor-barra", corSemaforoCss(p, temaCor));
+    }
+    if (p >= 1) {
+      fechar(false);
+      return;
+    }
+    requestAnimationFrame(animarBarra);
+  };
+  requestAnimationFrame(animarBarra);
 }

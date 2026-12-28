@@ -22,6 +22,7 @@ from providers.whisper_local import (
     listar_modelos_locais_disponiveis,
     localizar_binario_whisper,
 )
+from roteador_chaves_groq import roteador_chaves_groq
 
 DURACAO_MAXIMA_UNICA_SEGUNDOS = 35.0
 DURACAO_SEGMENTO_SEGUNDOS = 30
@@ -37,22 +38,27 @@ def _normalizar_token_comparacao(palavra: str) -> str:
     return apenas_alfa.lower()
 
 
-def mesclar_trechos_sobrepostos(texto_anterior: str, novo_trecho: str) -> str:
+def extrair_delta_sobreposto(texto_anterior: str, novo_trecho: str) -> tuple[str, str]:
     """
-    Une dois trechos transcritos com janela de sobreposição (±1s), removendo a repetição
-    no início de `novo_trecho` enquanto preserva a pontuação natural original.
+    Une dois trechos transcritos com janela de sobreposição (±1s) e retorna
+    `(texto_acumulado_mesclado, delta_inedito_para_inserir)`, garantindo zero
+    repetição de palavras ao inserir fatias progressivamente no cursor.
     """
     anterior = (texto_anterior or "").strip()
     novo = (novo_trecho or "").strip()
     if not anterior:
-        return novo
+        return novo, novo
     if not novo:
-        return anterior
+        return anterior, ""
 
     palavras_ant = anterior.split()
     palavras_nov = novo.split()
-    norm_ant = [_normalizar_token_comparacao(p) for p in palavras_ant]
-    norm_nov = [_normalizar_token_comparacao(p) for p in palavras_nov]
+    # Ignora tokens de pontuação isolada (ex.: "...") na comparação mantendo o índice original
+    pares_ant = [(idx, _normalizar_token_comparacao(p)) for idx, p in enumerate(palavras_ant)]
+    pares_nov = [(idx, _normalizar_token_comparacao(p)) for idx, p in enumerate(palavras_nov)]
+    norm_ant = [tok for _idx, tok in pares_ant if tok]
+    pares_nov_validos = [(idx, tok) for idx, tok in pares_nov if tok]
+    norm_nov = [tok for _idx, tok in pares_nov_validos]
 
     limite_janela = min(14, len(norm_ant), len(norm_nov))
     melhor_sobreposicao = 0
@@ -63,7 +69,9 @@ def mesclar_trechos_sobrepostos(texto_anterior: str, novo_trecho: str) -> str:
         if not any(sufixo) or not any(prefixo):
             continue
         divergencias = sum(1 for a, b in zip(sufixo, prefixo) if a != b)
-        tolerancia = 1 if tamanho >= 4 else 0
+        # Com tolerância 1 (ex.: "trinta" vs "30"), exige âncora exata na última palavra
+        # para jamais apagar substantivos inéditos na fronteira ("casa" vs "praia").
+        tolerancia = 1 if (tamanho >= 4 and sufixo[-1] == prefixo[-1]) else 0
         if divergencias <= tolerancia:
             melhor_sobreposicao = tamanho
             break
@@ -76,12 +84,23 @@ def mesclar_trechos_sobrepostos(texto_anterior: str, novo_trecho: str) -> str:
             melhor_sobreposicao = 1
 
     if melhor_sobreposicao > 0:
-        restante_nov = palavras_nov[melhor_sobreposicao:]
+        indice_corte_original = pares_nov_validos[melhor_sobreposicao - 1][0] + 1
+        restante_nov = palavras_nov[indice_corte_original:]
         if not restante_nov:
-            return anterior
-        return f"{anterior} {' '.join(restante_nov)}".strip()
+            return anterior, ""
+        delta = " ".join(restante_nov).strip()
+        return f"{anterior} {delta}".strip(), delta
 
-    return f"{anterior} {novo}".strip()
+    return f"{anterior} {novo}".strip(), novo
+
+
+def mesclar_trechos_sobrepostos(texto_anterior: str, novo_trecho: str) -> str:
+    """
+    Une dois trechos transcritos com janela de sobreposição (±1s), removendo a repetição
+    no início de `novo_trecho` enquanto preserva a pontuação natural original.
+    """
+    mesclado, _delta = extrair_delta_sobreposto(texto_anterior, novo_trecho)
+    return mesclado
 
 
 class GerenciadorTranscricao:
@@ -109,6 +128,15 @@ class GerenciadorTranscricao:
 
     def provedor_em_cooldown(self, nome_provedor: str) -> bool:
         """Indica se o provedor está em período de pausa após erro de cota/rate-limit."""
+        if (
+            nome_provedor == "groq"
+            and isinstance(self._provedores.get("groq"), ProvedorGroqSTT)
+            and self._provedores["groq"]._chave_explicita is None
+            and self._provedores["groq"]._roteador_explicito is None
+        ):
+            if roteador_chaves_groq.possui_chave_disponivel():
+                self._cooldown_provedores.pop("groq", None)
+                return False
         ate = self._cooldown_provedores.get(nome_provedor, 0.0)
         if ate <= 0.0:
             return False
@@ -119,6 +147,15 @@ class GerenciadorTranscricao:
 
     def segundos_cooldown_restantes(self, nome_provedor: str) -> int:
         """Retorna quantos segundos restam no cooldown de um provedor (0 se liberado)."""
+        if (
+            nome_provedor == "groq"
+            and isinstance(self._provedores.get("groq"), ProvedorGroqSTT)
+            and self._provedores["groq"]._chave_explicita is None
+            and self._provedores["groq"]._roteador_explicito is None
+            and roteador_chaves_groq.possui_chave_disponivel()
+        ):
+            self._cooldown_provedores.pop("groq", None)
+            return 0
         ate = self._cooldown_provedores.get(nome_provedor, 0.0)
         restante = ate - time.monotonic()
         if restante <= 0.0:
@@ -126,21 +163,53 @@ class GerenciadorTranscricao:
             return 0
         return int(round(restante))
 
-    def limpar_cooldown(self, nome_provedor: Optional[str] = None) -> None:
-        """Limpa o cooldown de um provedor específico ou de todos os provedores."""
+    def limpar_cooldown(
+        self,
+        nome_provedor: Optional[str] = None,
+        limpar_molho_byok: bool = True,
+    ) -> None:
+        """Limpa o cooldown em memória e, opcionalmente, libera o molho do roteador BYOK Groq."""
         if nome_provedor is None:
             self._cooldown_provedores.clear()
+            if limpar_molho_byok:
+                roteador_chaves_groq.liberar_molho(None)
         else:
             self._cooldown_provedores.pop(nome_provedor, None)
+            if nome_provedor == "groq" and limpar_molho_byok:
+                roteador_chaves_groq.liberar_molho(None)
 
     def obter_ultimo_provedor_utilizado(self) -> str:
         """Retorna o identificador do último provedor que concluiu uma transcrição."""
         return self._ultimo_provedor_utilizado
 
     def obter_status_provedores(self) -> dict[str, Any]:
-        """Retorna diagnóstico detalhado em tempo real dos 3 níveis STT para API e painel web."""
+        """Retorna diagnóstico detalhado em tempo real dos motores STT e do roteador BYOK Groq."""
         configuracoes = obter_configuracoes()
-        chave_groq_ok = bool(obter_chave_groq())
+        resumo_byok = roteador_chaves_groq.obter_resumo()
+        chaves_disponiveis = int(resumo_byok.get("chaves_disponiveis", 0))
+        chaves_ativas = int(resumo_byok.get("chaves_ativas", 0))
+        chaves_no_escopo = int(resumo_byok.get("chaves_no_escopo", chaves_ativas))
+        chaves_em_molho = int(resumo_byok.get("chaves_em_molho", 0))
+        menor_molho = int(resumo_byok.get("menor_molho_segundos", 0))
+        chave_groq_ok = chaves_no_escopo > 0 or bool(obter_chave_groq())
+        groq_em_cooldown = self.provedor_em_cooldown("groq") or (
+            chaves_no_escopo > 0 and chaves_disponiveis == 0
+        )
+        cooldown_groq_seg = max(self.segundos_cooldown_restantes("groq"), menor_molho)
+
+        if groq_em_cooldown:
+            detalhe_groq = f"Todas as {chaves_no_escopo} chave(s) ativas de molho ({cooldown_groq_seg}s)"
+        elif chaves_no_escopo > 1:
+            detalhe_groq = (
+                f"BYOK: {chaves_disponiveis}/{chaves_no_escopo} pronta(s)"
+                + (f" · {chaves_em_molho} de molho" if chaves_em_molho > 0 else "")
+            )
+        elif chave_groq_ok:
+            modo_txt = "Conta Única" if resumo_byok.get("modo_roteamento") == "unica" else "Groq"
+            detalhe_groq = f"{modo_txt}: 1 chave pronta"
+        else:
+            detalhe_groq = "Nenhuma GROQ_API_KEY ativa"
+
         status_fala_macos = obter_status_reconhecimento_fala_macos()
         suporta_offline_macos = suporta_reconhecimento_offline_macos(configuracoes.idioma)
         apple_ok = status_fala_macos == "Authorized" and suporta_offline_macos
@@ -161,16 +230,19 @@ class GerenciadorTranscricao:
             "tentativas_por_provedor": int(
                 getattr(configuracoes, "tentativas_por_provedor", 3) or 3
             ),
+            "groq_byok": resumo_byok,
             "groq": {
-                "disponivel": chave_groq_ok,
+                "disponivel": chave_groq_ok and not groq_em_cooldown,
+                "configurado": chave_groq_ok,
                 "modelo": configuracoes.modelo_stt_groq,
-                "em_cooldown": self.provedor_em_cooldown("groq"),
-                "cooldown_segundos": self.segundos_cooldown_restantes("groq"),
-                "detalhe": (
-                    f"Em cooldown ({self.segundos_cooldown_restantes('groq')}s)"
-                    if self.provedor_em_cooldown("groq")
-                    else ("Chave configurada" if chave_groq_ok else "GROQ_API_KEY ausente")
-                ),
+                "modo_roteamento": resumo_byok.get("modo_roteamento"),
+                "chaves_total": resumo_byok.get("total_chaves", 0),
+                "chaves_ativas": chaves_ativas,
+                "chaves_disponiveis": chaves_disponiveis,
+                "chaves_em_molho": chaves_em_molho,
+                "em_cooldown": groq_em_cooldown,
+                "cooldown_segundos": cooldown_groq_seg,
+                "detalhe": detalhe_groq,
             },
             "apple_speech": {
                 "disponivel": apple_ok,
@@ -205,7 +277,7 @@ class GerenciadorTranscricao:
         }
 
     def obter_cadeia_ativa(self) -> list[ProvedorBaseSTT]:
-        """Monta a sequência ordenada de provedores garantindo contingência local."""
+        """Monta a sequência ordenada priorizando Groq BYOK e mantendo locais para emergência."""
         configuracoes = obter_configuracoes()
         nome_primario = configuracoes.provedor
         nome_contingencia = configuracoes.provedor_contingencia
@@ -213,9 +285,18 @@ class GerenciadorTranscricao:
             getattr(configuracoes, "cadeia_provedores_contingencia", None)
             or ["apple_speech", "whisper_local", "sensevoice"]
         )
+        local_apenas_emergencia = bool(
+            getattr(configuracoes, "local_apenas_emergencia", True)
+        )
+
+        candidatos_brutos = (
+            ["groq", nome_primario, nome_contingencia, *cadeia_configurada, "apple_speech", "whisper_local"]
+            if local_apenas_emergencia and "groq" in self._provedores
+            else [nome_primario, nome_contingencia, *cadeia_configurada, "apple_speech", "whisper_local"]
+        )
 
         ordem_nomes: list[str] = []
-        for candidato in [nome_primario, nome_contingencia, *cadeia_configurada, "apple_speech", "whisper_local"]:
+        for candidato in candidatos_brutos:
             if candidato and candidato in self._provedores and candidato not in ordem_nomes:
                 ordem_nomes.append(candidato)
 
@@ -308,7 +389,8 @@ class GerenciadorTranscricao:
                     pass
 
             ultimo_erro_provedor = f"Falha no provedor {provedor.nome}"
-            for _tentativa in range(max_tentativas):
+            tentativas_este = 1 if isinstance(provedor, ProvedorGroqSTT) else max_tentativas
+            for _tentativa in range(tentativas_este):
                 resultado = await self._invocar_provedor(
                     provedor,
                     Path(caminho_audio),
@@ -349,11 +431,29 @@ class GerenciadorTranscricao:
             "error": mensagem_erro,
         }
 
+    async def transcrever_fatia_unica(
+        self,
+        caminho_fatia: Path,
+        idioma: Optional[str] = None,
+        contexto_anterior: Optional[str] = None,
+        ao_trocar_provedor: Optional[Callable[[str], None]] = None,
+    ) -> dict[str, Any]:
+        """Transcreve uma única fatia com contexto encadeado para o modo de streaming em tempo real."""
+        configuracoes = obter_configuracoes()
+        idioma_alvo = idioma or configuracoes.idioma or "pt"
+        return await self._transcrever_arquivo_unico(
+            Path(caminho_fatia),
+            idioma_alvo=idioma_alvo,
+            contexto_anterior=contexto_anterior,
+            ao_trocar_provedor=ao_trocar_provedor,
+        )
+
     async def transcrever_fatias(
         self,
         caminhos_fatias: list[Path],
         idioma: Optional[str] = None,
         ao_progredir: Optional[Callable[[int, int, str], None]] = None,
+        ao_concluir_fatia: Optional[Callable[[int, int, dict[str, Any], str, str], None]] = None,
     ) -> dict[str, Any]:
         """
         Transcreve uma sequência ordenada de fatias encadeando contexto, removendo duplicações
@@ -417,9 +517,22 @@ class GerenciadorTranscricao:
                 provedores_usados.append(provedor_fatia)
 
             trecho = (resultado_fatia.get("text") or "").strip()
+            delta = ""
             if trecho:
-                texto_acumulado = mesclar_trechos_sobrepostos(texto_acumulado, trecho)
+                texto_acumulado, delta = extrair_delta_sobreposto(texto_acumulado, trecho)
                 contexto_atual = texto_acumulado[-160:]
+
+            if ao_concluir_fatia is not None:
+                try:
+                    ao_concluir_fatia(
+                        numero_parte,
+                        total_partes,
+                        resultado_fatia,
+                        texto_acumulado,
+                        delta,
+                    )
+                except Exception:
+                    pass
 
         return {
             "ok": True,
