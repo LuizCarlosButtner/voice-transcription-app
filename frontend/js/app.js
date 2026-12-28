@@ -169,6 +169,8 @@ const campoBackupFatias = document.getElementById("setting-chunk-backup");
 const campoInicioFatias = document.getElementById("setting-chunk-start");
 const campoDuracaoFatia = document.getElementById("setting-chunk-seconds");
 const campoSobreposicao = document.getElementById("setting-chunk-overlap");
+const campoCortePausa = document.getElementById("setting-smart-pause-split");
+const campoJanelaPausa = document.getElementById("setting-smart-pause-window");
 const campoMaxTentativas = document.getElementById("setting-max-retries");
 const campoParadaSilencio = document.getElementById("setting-silence-stop");
 const campoBolhaSegundos = document.getElementById("setting-bubble-seconds");
@@ -1142,9 +1144,11 @@ async function salvarConfiguracoes(evento) {
     local_whisper_model: campoModeloWhisperLocal?.value || "auto",
     auto_start_login: Boolean(campoAutoinicio?.checked),
     chunk_backup_enabled: Boolean(campoBackupFatias?.checked),
-    chunk_start_seconds: Math.max(5, parseInt(campoInicioFatias?.value || "30", 10) || 30),
+    chunk_start_seconds: Math.max(5, parseInt(campoInicioFatias?.value || "60", 10) || 60),
     chunk_seconds: Math.max(5, parseInt(campoDuracaoFatia?.value || "30", 10) || 30),
     chunk_overlap_seconds: Math.max(0, parseFloat(campoSobreposicao?.value || "1") || 0),
+    smart_pause_split_enabled: Boolean(campoCortePausa?.checked),
+    smart_pause_search_window_seconds: Math.max(0, Math.min(12, parseFloat(campoJanelaPausa?.value ?? "6") || 0)),
     provider_max_retries: Math.max(1, parseInt(campoMaxTentativas?.value || "3", 10) || 3),
     silence_auto_stop_seconds: Math.max(10, parseInt(campoParadaSilencio?.value || "120", 10) || 120),
     progressive_transcription_enabled: Boolean(campoTranscricaoProgressiva?.checked),
@@ -1153,7 +1157,7 @@ async function salvarConfiguracoes(evento) {
     recovery_notification_format: campoFormatoRecuperacao?.value || "toast",
     recovery_bubble_mode: campoModoRecuperacao?.value || "sempre",
     recovery_bubble_click_action: campoAcaoCliqueRecuperacao?.value || "copiar",
-    recovery_bubble_seconds: Math.max(10, parseInt(campoBolhaSegundos?.value || "40", 10) || 40),
+    recovery_bubble_seconds: Math.max(10, parseInt(campoBolhaSegundos?.value || "60", 10) || 60),
     chunk_toasts_mode: campoModoToastsFatias?.value || "individual",
     max_visible_toasts: Math.max(1, Math.min(8, parseInt(campoMaxToastsVisiveis?.value || "5", 10) || 5)),
     toast_progress_color_theme: campoTemaProgressoToast?.value || "semaforo",
@@ -1202,9 +1206,11 @@ async function restaurarPadroes() {
     local_whisper_model: "auto",
     auto_start_login: true,
     chunk_backup_enabled: true,
-    chunk_start_seconds: 30,
+    chunk_start_seconds: 60,
     chunk_seconds: 30,
     chunk_overlap_seconds: 1.0,
+    smart_pause_split_enabled: true,
+    smart_pause_search_window_seconds: 6.0,
     progressive_transcription_enabled: true,
     progressive_insertion_enabled: true,
     progressive_rewrite_enabled: true,
@@ -1226,7 +1232,7 @@ async function restaurarPadroes() {
     audio_retention_days: 0,
     provider_max_retries: 3,
     silence_auto_stop_seconds: 120,
-    recovery_bubble_seconds: 40,
+    recovery_bubble_seconds: 60,
     auto_restart_error_threshold: 3,
     hotkey: "Alt",
     language: "pt",
@@ -1392,6 +1398,7 @@ function atualizarInterfaceStatus(dados) {
     if (campoModalSemFoco) campoModalSemFoco.checked = Boolean(dados.no_focus_modal_alert);
     if (campoToastsNativos) campoToastsNativos.checked = dados.native_toasts_enabled !== false;
     if (campoBackupFatias) campoBackupFatias.checked = dados.chunk_backup_enabled !== false;
+    if (campoCortePausa) campoCortePausa.checked = dados.smart_pause_split_enabled !== false;
     if (campoTranscricaoProgressiva) campoTranscricaoProgressiva.checked = transcAtiva;
     if (campoInsercaoProgressiva) campoInsercaoProgressiva.checked = insercAtiva;
     if (campoReescritaProgressiva) campoReescritaProgressiva.checked = dados.progressive_rewrite_enabled !== false;
@@ -1400,12 +1407,13 @@ function atualizarInterfaceStatus(dados) {
 
     if (campoMetodoInsercao && focado !== campoMetodoInsercao) campoMetodoInsercao.value = dados.insertion_method || "clipboard_paste";
     if (campoModeloWhisperLocal && focado !== campoModeloWhisperLocal) campoModeloWhisperLocal.value = dados.local_whisper_model || "auto";
-    if (campoInicioFatias && focado !== campoInicioFatias) campoInicioFatias.value = dados.chunk_start_seconds ?? 30;
+    if (campoInicioFatias && focado !== campoInicioFatias) campoInicioFatias.value = dados.chunk_start_seconds ?? 60;
     if (campoDuracaoFatia && focado !== campoDuracaoFatia) campoDuracaoFatia.value = dados.chunk_seconds ?? 30;
     if (campoSobreposicao && focado !== campoSobreposicao) campoSobreposicao.value = dados.chunk_overlap_seconds ?? 1;
+    if (campoJanelaPausa && focado !== campoJanelaPausa) campoJanelaPausa.value = dados.smart_pause_search_window_seconds ?? 6;
     if (campoMaxTentativas && focado !== campoMaxTentativas) campoMaxTentativas.value = dados.provider_max_retries ?? 3;
     if (campoParadaSilencio && focado !== campoParadaSilencio) campoParadaSilencio.value = dados.silence_auto_stop_seconds ?? 120;
-    if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 40;
+    if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 60;
     if (campoAutoReiniciar && focado !== campoAutoReiniciar) campoAutoReiniciar.value = dados.auto_restart_error_threshold ?? 3;
     if (campoFormatoRecuperacao && focado !== campoFormatoRecuperacao) campoFormatoRecuperacao.value = dados.recovery_notification_format || "toast";
     if (campoModoRecuperacao && focado !== campoModoRecuperacao) campoModoRecuperacao.value = dados.recovery_bubble_mode || "sempre";

@@ -18,6 +18,88 @@ TIPO_AMOSTRA = "int16"
 LIMIAR_FALA_SILENCIO = 400
 NUMERO_BANDAS_VOZ = 13
 
+
+def encontrar_ponto_corte_pausa(
+    amostras: np.ndarray,
+    taxa_amostragem: int,
+    piso_ruido: float = 150.0,
+    duracao_minima_pausa_ms: int = 120,
+) -> Optional[int]:
+    """
+    Detecta o último vale de silêncio/pausa natural entre palavras (VAD por energia RMS)
+    para evitar cortar uma palavra no meio ao fatiar o áudio próximo de 30s.
+
+    Retorna o índice em amostras relativo ao início de `amostras`, ou `None` quando o
+    trecho for uniforme/contínuo sem pausa identificável (mantendo corte + overlap 1s).
+    """
+    if amostras is None or taxa_amostragem <= 0:
+        return None
+    sinal = np.asarray(amostras, dtype=np.float32).reshape(-1)
+    tam_minimo = int(taxa_amostragem * 0.3)
+    if sinal.size < tam_minimo:
+        return None
+
+    janela = max(32, int(taxa_amostragem * 0.020))  # 20ms
+    passo = max(16, int(taxa_amostragem * 0.010))   # 10ms
+    if sinal.size <= janela:
+        return None
+
+    num_quadros = 1 + ((sinal.size - janela) // passo)
+    if num_quadros < 10:
+        return None
+
+    # Cálculo vetorizado de RMS por janela deslizante de 20ms (passo 10ms)
+    soma_quad = np.concatenate(([0.0], np.cumsum(sinal * sinal, dtype=np.float64)))
+    inicios = np.arange(num_quadros) * passo
+    fins = inicios + janela
+    energia_media = (soma_quad[fins] - soma_quad[inicios]) / float(janela)
+    rms_blocos = np.sqrt(np.maximum(0.0, energia_media))
+
+    p05 = float(np.percentile(rms_blocos, 5))
+    p75 = float(np.percentile(rms_blocos, 75))
+    limiar_pausa = max(float(piso_ruido) * 1.45, p05 * 1.65, 110.0)
+
+    # Trecho uniforme (ruído constante ou onda senoidal contínua): não força corte artificial
+    if p75 <= limiar_pausa * 1.15 or p05 >= p75 * 0.72:
+        return None
+
+    min_janelas = max(3, int(duracao_minima_pausa_ms // 10))
+    eh_pausa = rms_blocos <= limiar_pausa
+
+    # Encontra o ÚLTIMO vale contíguo com duração >= duracao_minima_pausa_ms
+    ultimo_vale: Optional[tuple[int, int]] = None
+    inicio_atual: Optional[int] = None
+    for idx, silencioso in enumerate(eh_pausa):
+        if silencioso:
+            if inicio_atual is None:
+                inicio_atual = idx
+        elif inicio_atual is not None:
+            if (idx - inicio_atual) >= min_janelas:
+                ultimo_vale = (inicio_atual, idx)
+            inicio_atual = None
+    if inicio_atual is not None and (num_quadros - inicio_atual) >= min_janelas:
+        ultimo_vale = (inicio_atual, num_quadros)
+
+    if ultimo_vale is not None:
+        meio_quadro = (ultimo_vale[0] + ultimo_vale[1]) // 2
+        return min(sinal.size - 1, int(meio_quadro * passo + janela // 2))
+
+    # Contingência: micro-pausa de 60ms com menor energia RMS na segunda metade
+    tam_micro = 6
+    inicio_metade = num_quadros // 2
+    if (num_quadros - inicio_metade) >= tam_micro:
+        medias_micro = np.convolve(
+            rms_blocos[inicio_metade:],
+            np.ones(tam_micro, dtype=np.float64) / float(tam_micro),
+            mode="valid",
+        )
+        indice_rel = int(np.argmin(medias_micro))
+        if float(medias_micro[indice_rel]) <= p75 * 0.42:
+            quadro_centro = inicio_metade + indice_rel + (tam_micro // 2)
+            return min(sinal.size - 1, int(quadro_centro * passo + janela // 2))
+
+    return None
+
 _DIRETORIO_AUDIOS_INICIAL = DIRETORIO_AUDIOS
 
 # Dispositivos virtuais conhecidos que não devem ser selecionados para captura de voz
@@ -799,60 +881,141 @@ class GravadorAudio:
 
     def _verificar_gravacao_fatia(self) -> None:
         """
-        Separa fatias contínuas (30s) com janela de sobreposição (±1s antes e depois)
-        para nunca perder frases na fronteira entre blocos.
+        Separa fatias contínuas (ex.: 30s após atingir o limiar inicial de 60s) com corte
+        inteligente na pausa entre palavras (VAD) e sobreposição de segurança (±1s).
         """
         configuracoes = obter_configuracoes()
         if not configuracoes.backup_fatias_ativo:
             return
 
-        segundos_inicio = max(1, configuracoes.inicio_fatias_segundos or 30)
-        segundos_fatia = max(1, configuracoes.duracao_fatia_segundos or 30)
+        segundos_inicio = max(1, int(configuracoes.inicio_fatias_segundos or 60))
+        segundos_fatia = max(1, int(configuracoes.duracao_fatia_segundos or 30))
+        usar_corte_pausa = bool(
+            getattr(configuracoes, "corte_inteligente_pausa_ativo", True)
+        )
+        janela_busca_seg = float(
+            getattr(configuracoes, "janela_busca_pausa_segundos", 6.0) or 0.0
+        )
+
+        tarefas_escrita: list[tuple[list[np.ndarray], int, int, str, bool, float, float]] = []
 
         with self._trava:
             if not self._esta_gravando or not self._quadros:
                 return
 
-            taxa_captura = self._taxa_captura_ativa or self.taxa_amostragem
+            taxa_captura = int(self._taxa_captura_ativa or self.taxa_amostragem)
             limiar_inicio_amostras = int(segundos_inicio * taxa_captura)
             limiar_fatia_amostras = int(segundos_fatia * taxa_captura)
             overlap_amostras = self._calcular_sobreposicao_efetiva(segundos_fatia, taxa_captura)
+            margem_futura = 0 if segundos_fatia <= 2 else overlap_amostras
+            piso_ruido_atual = float(self._piso_ruido)
 
-            total_amostras = self._amostras_totais
-            amostras_pendentes = total_amostras - self._amostras_logicas_salvas
+            if self._amostras_totais < limiar_inicio_amostras:
+                return
 
-            if (
-                total_amostras >= limiar_inicio_amostras
-                and amostras_pendentes >= limiar_fatia_amostras + (
-                    0 if segundos_fatia <= 2 else overlap_amostras
-                )
-            ):
-                fim_logico = (
-                    self._amostras_logicas_salvas + limiar_fatia_amostras
-                    if self._indice_fatia > 0
-                    else min(total_amostras, limiar_inicio_amostras)
-                )
+            # Permite recortar várias fatias de 30s quando inicio > duracao (ex.: 60s -> 0-30s e 30-60s)
+            for _ in range(4):
+                total_amostras = self._amostras_totais
+                amostras_pendentes = total_amostras - self._amostras_logicas_salvas
+                if amostras_pendentes < (limiar_fatia_amostras + margem_futura):
+                    break
+
+                fim_alvo_bruto = self._amostras_logicas_salvas + limiar_fatia_amostras
+                fim_logico = fim_alvo_bruto
+                corte_em_pausa = False
+
+                if usar_corte_pausa and segundos_fatia >= 6 and janela_busca_seg > 0.0:
+                    janela_busca_amostras = int(
+                        min(janela_busca_seg, segundos_fatia * 0.45) * taxa_captura
+                    )
+                    inicio_busca = max(
+                        self._amostras_logicas_salvas + int(limiar_fatia_amostras * 0.4),
+                        fim_alvo_bruto - janela_busca_amostras,
+                    )
+                    if fim_alvo_bruto > inicio_busca:
+                        blocos_busca = self._calcular_janela_fatia(
+                            self._quadros, inicio_busca, fim_alvo_bruto
+                        )
+                        if blocos_busca:
+                            sinal_busca = np.concatenate(blocos_busca, axis=0)
+                            offset_pausa = encontrar_ponto_corte_pausa(
+                                sinal_busca,
+                                taxa_amostragem=taxa_captura,
+                                piso_ruido=piso_ruido_atual,
+                            )
+                            if offset_pausa is not None:
+                                candidato_fim = inicio_busca + int(offset_pausa)
+                                if candidato_fim >= (
+                                    self._amostras_logicas_salvas
+                                    + int(limiar_fatia_amostras * 0.4)
+                                ):
+                                    fim_logico = candidato_fim
+                                    corte_em_pausa = True
+
                 inicio_janela = max(0, self._amostras_logicas_salvas - overlap_amostras)
-                fim_janela = min(total_amostras, fim_logico + overlap_amostras)
+                # Quando cortou em silêncio real, a fatia termina limpa no vale;
+                # a próxima fatia ainda inicia overlap_amostras (1s) antes como segurança.
+                fim_janela = min(
+                    total_amostras,
+                    fim_logico + (0 if corte_em_pausa else overlap_amostras),
+                )
 
                 quadros_novos = self._calcular_janela_fatia(
                     self._quadros, inicio_janela, fim_janela
                 )
                 if not quadros_novos:
-                    return
+                    break
+
                 self._amostras_logicas_salvas = fim_logico
                 self._amostras_descarregadas = fim_logico
                 self._indice_quadro_fatia = len(self._quadros)
                 indice_atual = self._indice_fatia
                 self._indice_fatia += 1
                 id_sessao = self._id_sessao or f"sessao_{int(time.time())}"
-            else:
-                return
+                tarefas_escrita.append(
+                    (
+                        quadros_novos,
+                        taxa_captura,
+                        indice_atual,
+                        id_sessao,
+                        corte_em_pausa,
+                        round(fim_logico / float(taxa_captura), 2),
+                        round((fim_janela - inicio_janela) / float(taxa_captura), 2),
+                    )
+                )
+
+        if not tarefas_escrita:
+            return
 
         self._garantir_trabalhador_escrita_fatias()
-        self._fila_escrita_fatias.put(
-            (quadros_novos, taxa_captura, indice_atual, id_sessao)
-        )
+        for (
+            quadros_novos,
+            taxa_captura,
+            indice_atual,
+            id_sessao,
+            corte_em_pausa,
+            ponto_corte_s,
+            duracao_fatia_s,
+        ) in tarefas_escrita:
+            try:
+                from registrador_logs import registrar_evento
+
+                registrar_evento(
+                    "recorder",
+                    "fatia_cortada",
+                    "Fatia de áudio separada para gravação/streaming",
+                    id_sessao=id_sessao,
+                    indice=indice_atual,
+                    corte_pausa=corte_em_pausa,
+                    ponto_corte_s=ponto_corte_s,
+                    duracao_fatia_s=duracao_fatia_s,
+                    overlap_s=round(float(getattr(configuracoes, "sobreposicao_fatia_segundos", 1.0) or 0.0), 2),
+                )
+            except Exception:
+                pass
+            self._fila_escrita_fatias.put(
+                (quadros_novos, taxa_captura, indice_atual, id_sessao)
+            )
 
     def iniciar(self, id_sessao: Optional[str] = None) -> tuple[bool, str]:
         """Inicia a captura do microfone com suporte a contingência de taxa de amostragem."""

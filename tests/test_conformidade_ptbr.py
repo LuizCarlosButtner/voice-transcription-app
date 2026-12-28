@@ -22,6 +22,7 @@ METODOS_PROTOCOLO_COCOA = {
     "canBecomeKeyWindow",
     "canBecomeMainWindow",
     "orderFrontRegardless",
+    "updateTrackingAreas",
 }
 
 # Identificadores legados em inglês que foram banidos na refatoração para PT-BR

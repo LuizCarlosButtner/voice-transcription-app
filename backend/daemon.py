@@ -1598,7 +1598,7 @@ class ServicoVoz:
                     motivo="Texto transcrito e copiado — inserção automática no cursor não confirmada",
                     arquivos_fatias=lista_fatias or None,
                 )
-                duracao_rec = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 40) or 40)
+                duracao_rec = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 60) or 60)
                 if not self._esta_gravando and self._itens_em_processamento <= 1:
                     self._definir_status("idle", "Copiado — clique no campo e dê Cmd+V")
                 self._emitir_toast(

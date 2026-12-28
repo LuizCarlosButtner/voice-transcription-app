@@ -241,3 +241,78 @@ def test_parser_shell_config_extrai_export_sem_warning(tmp_path: Path, caplog):
     assert vars_lidas.get("GROQ_API_KEY") == "gsk_parser_shell_1234567890"
     assert vars_lidas.get("GROQ_API_KEY_2") == "gsk_parser_shell_2_abcdef1234"
     assert not any("python-dotenv" in reg.message.lower() for reg in caplog.records)
+
+
+def test_corte_inteligente_pausa_vad_e_fatiamento_60s_em_blocos_30s(
+    ambiente_isolado: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Valida detecção de vale de pausa (VAD) entre palavras e fatiamento 60s -> blocos de ~30s com overlap 1s."""
+    import numpy as np
+    import sounddevice as sd
+    import config
+    import recorder
+
+    _ = ambiente_isolado
+    taxa = 16000
+    t_fala_a = np.linspace(0.0, 27.0, int(taxa * 27.0), endpoint=False)
+    fala_a = (np.sin(2.0 * np.pi * 300.0 * t_fala_a) * 8000.0).astype(np.int16)
+    pausa = np.zeros(int(taxa * 0.8), dtype=np.int16)  # 27.0s -> 27.8s
+    t_fala_b = np.linspace(0.0, 2.2, int(taxa * 2.2), endpoint=False)
+    fala_b = (np.sin(2.0 * np.pi * 300.0 * t_fala_b) * 8000.0).astype(np.int16)
+    audio_30s = np.concatenate([fala_a, pausa, fala_b])
+
+    # Busca nos últimos 6 segundos (24.0s -> 30.0s): pausa real está entre 3.0s e 3.8s desse recorte
+    recorte_6s = audio_30s[int(taxa * 24.0) :]
+    ponto = recorder.encontrar_ponto_corte_pausa(recorte_6s, taxa_amostragem=taxa)
+    assert ponto is not None
+    instante_corte_s = 24.0 + (ponto / float(taxa))
+    assert 27.0 <= instante_corte_s <= 27.8
+
+    # Em onda senoidal contínua uniforme (sem pausa), retorna None (mantém corte + overlap)
+    assert recorder.encontrar_ponto_corte_pausa(fala_a[: int(taxa * 6.0)], taxa_amostragem=taxa) is None
+
+    # Testa fatiamento com padrão inicio=60s, duracao=30s, overlap=1.0s
+    config.atualizar_configuracoes(
+        {
+            "chunk_backup_enabled": True,
+            "chunk_start_seconds": 60,
+            "chunk_seconds": 30,
+            "chunk_overlap_seconds": 1.0,
+            "smart_pause_split_enabled": True,
+            "smart_pause_search_window_seconds": 6.0,
+        }
+    )
+
+    class FluxoMock:
+        def __init__(self, **_kw):
+            self.start = lambda: None
+            self.stop = lambda: None
+            self.close = lambda: None
+
+    monkeypatch.setattr(recorder, "obter_status_microfone_macos", lambda: "Authorized")
+    monkeypatch.setattr(recorder, "selecionar_dispositivo_entrada", lambda recarregar=False: 0)
+    monkeypatch.setattr(sd, "InputStream", FluxoMock)
+
+    grav = recorder.GravadorAudio()
+    ok, _ = grav.iniciar(id_sessao="sessao_60s_vad")
+    assert ok is True
+
+    # Alimenta 62 segundos: primeiro bloco tem pausa em 27.4s, segundo continua até ~57-60s
+    segundo_bloco = np.concatenate([audio_30s, np.zeros(int(taxa * 2.0), dtype=np.int16)])
+    audio_62s = np.concatenate([audio_30s, segundo_bloco]).reshape(-1, 1)
+    grav._retorno_audio(audio_62s, len(audio_62s), None, None)
+    grav._verificar_gravacao_fatia()
+    grav._fila_escrita_fatias.join()
+    res_fim = grav.parar(limpar_fatias=False)
+    assert res_fim["ok"] is True
+
+    # Deve ter cortado em fatias de ~27-30s (e NÃO uma fatia gigante de 60s!)
+    caminhos_fatias = [Path(p) for p in res_fim["chunks_paths"]]
+    assert len(caminhos_fatias) >= 2
+    import soundfile as sf
+
+    dur_f0 = float(sf.info(str(caminhos_fatias[0])).duration)
+    dur_f1 = float(sf.info(str(caminhos_fatias[1])).duration)
+    assert 26.5 <= dur_f0 <= 28.5
+    assert 26.5 <= dur_f1 <= 32.0

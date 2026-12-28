@@ -296,3 +296,71 @@ def test_rotas_api_chaves_groq_e_dez_etapas_boot(
         resp_del = cliente.delete(f"/chaves-groq/{id_nova}")
         assert resp_del.status_code == 200
         assert resp_del.json()["ok"] is True
+
+
+def test_hover_botao_x_canto_esquerdo_e_clique_fecha_qualquer_toast(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Valida hover exibindo botão × no canto superior esquerdo, clique fechando toast comum e × sem disparar ação."""
+    import floating_overlay
+
+    altura = int(floating_overlay.ALTURA_PILHA_TOASTS)
+    largura = int(floating_overlay.LARGURA_TOAST)
+    visao = floating_overlay.VisaoToastNotificacao.alloc().initWithFrame_(
+        NSMakeRect(0.0, 0.0, float(largura), float(altura))
+    )
+    monkeypatch.setattr(visao, "convertPoint_fromView_", lambda pt, _v: pt)
+
+    class EventoPonto:
+        def __init__(self, x: float, y: float):
+            self._pt = NSMakePoint(x, y)
+
+        def locationInWindow(self):
+            return self._pt
+
+    # 1. Toast comum (não-clicável) fecha ao clicar em qualquer ponto do card
+    visao.exibir(
+        "Transcrevendo áudio...",
+        "Pode apertar Option para gravar outro",
+        tipo="transcrevendo",
+        persistente=True,
+        chave_grupo="comum_1",
+    )
+    visao._itens[0]["deslocamento_x"] = 0.0
+    visao._itens[0]["deslocamento_y"] = 0.0
+    y_topo = float(altura) - 4.0 - floating_overlay.ALTURA_TOAST * 0.5
+    visao.mouseMoved_(EventoPonto(120.0, y_topo))
+    assert visao._id_hover == visao._itens[0]["id"]
+    # Renderização offscreen com hover ativo não deve lançar erro
+    _renderizar_offscreen(visao, largura, altura)
+
+    visao.mouseDown_(EventoPonto(120.0, y_topo))
+    assert visao._itens[0]["saindo"] is True
+    assert visao._itens[0]["persistente"] is False
+
+    # 2. Toast de recuperação: clicar no botão × (canto superior esquerdo) fecha SEM chamar ao_clicar
+    disparou = {"acao": False}
+    visao.exibir(
+        "Clique para copiar (Cmd+V)",
+        "Texto pronto de 60s",
+        tipo="recuperacao",
+        duracao_segundos=60.0,
+        chave_grupo="rec_x",
+        ao_clicar=lambda: disparou.__setitem__("acao", True),
+    )
+    item_rec = visao._itens[0]
+    item_rec["deslocamento_x"] = 0.0
+    item_rec["deslocamento_y"] = 0.0
+    # Geometria do botão × no canto superior esquerdo do card no topo
+    altura_util = floating_overlay.ALTURA_TOAST - 4.0
+    cartao_x = 4.0
+    cartao_y = float(altura) - floating_overlay.ALTURA_TOAST - 4.0
+    x_btn = cartao_x + 5.0 + 9.0
+    y_btn = cartao_y + altura_util - 18.0 - 5.0 + 9.0
+
+    visao.mouseMoved_(EventoPonto(x_btn, y_btn))
+    assert visao._hover_botao_fechar is True
+    visao.mouseDown_(EventoPonto(x_btn, y_btn))
+    time.sleep(0.05)
+    assert item_rec["saindo"] is True
+    assert disparou["acao"] is False

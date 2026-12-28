@@ -333,9 +333,15 @@ class Configuracoes(BaseModel):
 
     # Backup em fatias contínuas, streaming progressivo e proteção anti-perda
     backup_fatias_ativo: bool = Field(default=True, alias="chunk_backup_enabled")
-    inicio_fatias_segundos: int = Field(default=30, alias="chunk_start_seconds")
+    inicio_fatias_segundos: int = Field(default=60, alias="chunk_start_seconds")
     duracao_fatia_segundos: int = Field(default=30, alias="chunk_seconds")
     sobreposicao_fatia_segundos: float = Field(default=1.0, alias="chunk_overlap_seconds")
+    corte_inteligente_pausa_ativo: bool = Field(
+        default=True, alias="smart_pause_split_enabled"
+    )
+    janela_busca_pausa_segundos: float = Field(
+        default=6.0, alias="smart_pause_search_window_seconds", ge=0.0, le=12.0
+    )
     parada_silencio_segundos: int = Field(default=120, alias="silence_auto_stop_seconds")
     transcricao_progressiva_ativa: bool = Field(
         default=True, alias="progressive_transcription_enabled"
@@ -354,7 +360,7 @@ class Configuracoes(BaseModel):
     modo_bolha_recuperacao: str = Field(default="sempre", alias="recovery_bubble_mode")
     acao_clique_bolha: str = Field(default="copiar", alias="recovery_bubble_click_action")
     duracao_bolha_recuperacao_segundos: int = Field(
-        default=40, alias="recovery_bubble_seconds"
+        default=60, alias="recovery_bubble_seconds"
     )
     exibir_toasts_nativos: bool = Field(default=True, alias="native_toasts_enabled")
     estilo_overlay: str = Field(default="ondas_fluida", alias="overlay_style")
@@ -544,6 +550,8 @@ class Configuracoes(BaseModel):
             "chunk_start_seconds": self.inicio_fatias_segundos,
             "chunk_seconds": self.duracao_fatia_segundos,
             "chunk_overlap_seconds": self.sobreposicao_fatia_segundos,
+            "smart_pause_split_enabled": self.corte_inteligente_pausa_ativo,
+            "smart_pause_search_window_seconds": self.janela_busca_pausa_segundos,
             "silence_auto_stop_seconds": self.parada_silencio_segundos,
             "progressive_transcription_enabled": self.transcricao_progressiva_ativa,
             "progressive_insertion_enabled": self.insercao_progressiva_ativa,

@@ -416,6 +416,16 @@ class AtualizacaoConfiguracoes(BaseModel):
         default=None,
         alias="chunk_overlap_seconds",
     )
+    corte_inteligente_pausa_ativo: Optional[bool] = Field(
+        default=None,
+        alias="smart_pause_split_enabled",
+    )
+    janela_busca_pausa_segundos: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=12.0,
+        alias="smart_pause_search_window_seconds",
+    )
     parada_silencio_segundos: Optional[int] = Field(
         default=None,
         alias="silence_auto_stop_seconds",

@@ -26,6 +26,20 @@ from AppKit import (
     NSView,
     NSWorkspace,
 )
+try:
+    from AppKit import (
+        NSTrackingActiveAlways,
+        NSTrackingArea,
+        NSTrackingInVisibleRect,
+        NSTrackingMouseEnteredAndExited,
+        NSTrackingMouseMoved,
+    )
+except Exception:
+    NSTrackingArea = None
+    NSTrackingActiveAlways = 0x80
+    NSTrackingInVisibleRect = 0x200
+    NSTrackingMouseEnteredAndExited = 0x01
+    NSTrackingMouseMoved = 0x02
 from PyObjCTools import AppHelper
 
 from config import obter_configuracoes
@@ -37,7 +51,7 @@ ALTURA_PADRAO_OVERLAY = 220.0
 NUMERO_BANDAS_VOZ = 13
 TAMANHO_PONTO_TOPO = 22.0
 TAMANHO_BOLHA_RECUPERACAO = 52.0
-DURACAO_PADRAO_BOLHA_SEGUNDOS = 40.0
+DURACAO_PADRAO_BOLHA_SEGUNDOS = 60.0
 DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
 LARGURA_TOAST = 348.0
 ALTURA_TOAST = 62.0
@@ -1386,18 +1400,121 @@ class VisaoToastNotificacao(NSView):
         self._tema_cor_forcado: Optional[str] = None
         self._max_visiveis_forcado: Optional[int] = None
         self._barra_progresso_forcada: Optional[bool] = None
+        self._id_hover: Optional[int] = None
+        self._hover_botao_fechar: bool = False
+        self._area_rastreamento = None
         self._espaco_cor = Quartz.CGColorSpaceCreateDeviceRGB()
+        self._instalar_rastreamento_mouse()
         return self
 
     def isOpaque(self):
         return False
 
     def acceptsFirstMouse_(self, _evento):
-        """Permite clicar no toast de recuperação sem ativar o app nem roubar foco do editor."""
+        """Permite clicar no toast (fechar ou copiar) sem ativar o app nem roubar foco do editor."""
         return True
 
+    @objc.python_method
+    def _instalar_rastreamento_mouse(self) -> None:
+        if NSTrackingArea is None:
+            return
+        try:
+            if self._area_rastreamento is not None:
+                self.removeTrackingArea_(self._area_rastreamento)
+            opcoes = (
+                NSTrackingMouseEnteredAndExited
+                | NSTrackingMouseMoved
+                | NSTrackingActiveAlways
+                | NSTrackingInVisibleRect
+            )
+            area = NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
+                self.bounds(), opcoes, self, None
+            )
+            self.addTrackingArea_(area)
+            self._area_rastreamento = area
+        except Exception:
+            pass
+
+    def updateTrackingAreas(self):
+        objc.super(VisaoToastNotificacao, self).updateTrackingAreas()
+        self._instalar_rastreamento_mouse()
+
+    @objc.python_method
+    def _calcular_geometria_item(
+        self,
+        item: dict,
+        largura_cartao: float,
+        altura_cartao: float,
+        altura_total: float,
+        margem: float = 4.0,
+    ) -> tuple[float, float, float, float, float, float, float]:
+        altura_util = altura_cartao - 4.0
+        cartao_x = margem + float(item["deslocamento_x"])
+        cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
+        btn_tam = 18.0
+        btn_x = cartao_x + 5.0
+        btn_y = cartao_y + altura_util - btn_tam - 5.0
+        return (cartao_x, cartao_y, largura_cartao, altura_util, btn_x, btn_y, btn_tam)
+
+    @objc.python_method
+    def _atualizar_hover_ponto(self, px: float, py: float) -> None:
+        estilo = self._obter_estilo_toast()
+        compacto = estilo == "compacto_minimal"
+        altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
+        margem = 4.0
+        limites = self.bounds()
+        largura_cartao = float(limites.size.width) - (margem * 2.0)
+        altura_total = float(limites.size.height)
+
+        novo_id_hover: Optional[int] = None
+        novo_hover_fechar = False
+        for item in self._itens:
+            if item.get("saindo"):
+                continue
+            cartao_x, cartao_y, larg, alt_util, btn_x, btn_y, btn_tam = (
+                self._calcular_geometria_item(
+                    item, largura_cartao, altura_cartao, altura_total, margem
+                )
+            )
+            if cartao_x <= px <= (cartao_x + larg) and cartao_y <= py <= (cartao_y + alt_util):
+                novo_id_hover = int(item["id"])
+                novo_hover_fechar = (
+                    (btn_x - 4.0) <= px <= (btn_x + btn_tam + 4.0)
+                    and (btn_y - 4.0) <= py <= (btn_y + btn_tam + 4.0)
+                )
+                break
+
+        if novo_id_hover != self._id_hover or novo_hover_fechar != self._hover_botao_fechar:
+            self._id_hover = novo_id_hover
+            self._hover_botao_fechar = novo_hover_fechar
+            self.setNeedsDisplay_(True)
+
+    def mouseEntered_(self, evento):
+        try:
+            ponto = self.convertPoint_fromView_(evento.locationInWindow(), None)
+            self._atualizar_hover_ponto(float(ponto.x), float(ponto.y))
+        except Exception:
+            pass
+
+    def mouseMoved_(self, evento):
+        try:
+            ponto = self.convertPoint_fromView_(evento.locationInWindow(), None)
+            self._atualizar_hover_ponto(float(ponto.x), float(ponto.y))
+        except Exception:
+            pass
+
+    def mouseExited_(self, _evento):
+        if self._id_hover is not None or self._hover_botao_fechar:
+            self._id_hover = None
+            self._hover_botao_fechar = False
+            self.setNeedsDisplay_(True)
+
     def mouseDown_(self, evento):
-        """Detecta clique em um toast clicável (ex.: recuperação 40s) e recolhe de volta na gaveta."""
+        """
+        Clique no botão `×` (canto superior esquerdo) fecha sem executar ação.
+        Clique no corpo: se for toast clicável (ex.: recuperação 60s), executa ação e recolhe;
+        qualquer outro toast recolhe imediatamente para a gaveta ao ser clicado.
+        """
         if not self._itens:
             return
         try:
@@ -1416,28 +1533,51 @@ class VisaoToastNotificacao(NSView):
         altura_total = float(limites.size.height)
 
         for item in self._itens:
-            if item.get("saindo") or item.get("ao_clicar") is None:
+            if item.get("saindo"):
                 continue
-            cartao_x = margem + float(item["deslocamento_x"])
-            cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
-            if (
-                cartao_x <= px <= (cartao_x + largura_cartao)
-                and cartao_y <= py <= (cartao_y + altura_cartao - 4.0)
+            cartao_x, cartao_y, larg, alt_util, btn_x, btn_y, btn_tam = (
+                self._calcular_geometria_item(
+                    item, largura_cartao, altura_cartao, altura_total, margem
+                )
+            )
+            if not (
+                cartao_x <= px <= (cartao_x + larg)
+                and cartao_y <= py <= (cartao_y + alt_util)
             ):
-                retorno = item.get("ao_clicar")
-                item["ao_clicar"] = None
-                item["persistente"] = False
-                item["saindo"] = True
-                item["instante_saida"] = time.monotonic()
-                self.setNeedsDisplay_(True)
-                if retorno is not None:
-                    threading.Thread(
-                        target=self._executar_clique_toast,
-                        args=(retorno,),
-                        name="CliqueToastRecuperacaoThread",
-                        daemon=True,
-                    ).start()
-                break
+                continue
+
+            clicou_no_fechar = (
+                (btn_x - 4.0) <= px <= (btn_x + btn_tam + 4.0)
+                and (btn_y - 4.0) <= py <= (btn_y + btn_tam + 4.0)
+            )
+            retorno = None if clicou_no_fechar else item.get("ao_clicar")
+            item["ao_clicar"] = None
+            item["persistente"] = False
+            item["saindo"] = True
+            item["instante_saida"] = time.monotonic()
+            if self._id_hover == item.get("id"):
+                self._id_hover = None
+                self._hover_botao_fechar = False
+            self.setNeedsDisplay_(True)
+
+            via = "botao_x" if clicou_no_fechar else ("acao_toast" if retorno is not None else "clique_card")
+            registrar_evento(
+                "overlay",
+                "toast_fechado_usuario",
+                "Toast fechado pelo usuário",
+                via=via,
+                chave_grupo=item.get("chave_grupo"),
+                titulo=item.get("titulo"),
+            )
+
+            if retorno is not None:
+                threading.Thread(
+                    target=self._executar_clique_toast,
+                    args=(retorno,),
+                    name="CliqueToastRecuperacaoThread",
+                    daemon=True,
+                ).start()
+            break
 
     @objc.python_method
     def _executar_clique_toast(self, retorno) -> None:
@@ -2062,6 +2202,37 @@ class VisaoToastNotificacao(NSView):
             except Exception:
                 pass
 
+            # Botão circular × no canto superior esquerdo ao passar o mouse sobre o card
+            if (not item.get("saindo")) and self._id_hover == item.get("id"):
+                btn_tam = 18.0
+                btn_x = cartao_x + 5.0
+                btn_y = cartao_y + altura_util - btn_tam - 5.0
+                raio_btn = btn_tam * 0.5
+                cx_btn = btn_x + raio_btn
+                cy_btn = btn_y + raio_btn
+                Quartz.CGContextSaveGState(contexto_cg)
+                if self._hover_botao_fechar:
+                    Quartz.CGContextSetRGBFillColor(contexto_cg, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.94 * opacidade)
+                else:
+                    Quartz.CGContextSetRGBFillColor(contexto_cg, 24.0 / 255.0, 29.0 / 255.0, 42.0 / 255.0, 0.92 * opacidade)
+                Quartz.CGContextAddArc(contexto_cg, cx_btn, cy_btn, raio_btn, 0.0, 2.0 * math.pi, 0)
+                Quartz.CGContextFillPath(contexto_cg)
+                Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.55 * opacidade)
+                Quartz.CGContextSetLineWidth(contexto_cg, 1.0)
+                Quartz.CGContextAddArc(contexto_cg, cx_btn, cy_btn, raio_btn, 0.0, 2.0 * math.pi, 0)
+                Quartz.CGContextStrokePath(contexto_cg)
+                # Desenha X nítido branco centralizado
+                Quartz.CGContextSetRGBStrokeColor(contexto_cg, 1.0, 1.0, 1.0, 0.98 * opacidade)
+                Quartz.CGContextSetLineWidth(contexto_cg, 1.55)
+                Quartz.CGContextSetLineCap(contexto_cg, Quartz.kCGLineCapRound)
+                desl = 3.4
+                Quartz.CGContextMoveToPoint(contexto_cg, cx_btn - desl, cy_btn - desl)
+                Quartz.CGContextAddLineToPoint(contexto_cg, cx_btn + desl, cy_btn + desl)
+                Quartz.CGContextMoveToPoint(contexto_cg, cx_btn - desl, cy_btn + desl)
+                Quartz.CGContextAddLineToPoint(contexto_cg, cx_btn + desl, cy_btn - desl)
+                Quartz.CGContextStrokePath(contexto_cg)
+                Quartz.CGContextRestoreGState(contexto_cg)
+
 
 class ObservadorEspacoAtivo(NSObject):
     """Observa trocas de aplicativo/Space no macOS e mantém os painéis na frente."""
@@ -2258,15 +2429,19 @@ class OverlayFlutuanteNativo:
             print(f"[OVERLAY] Falha ao inicializar painel difuso: {erro}")
 
     def _sincronizar_geometria_e_clique_toast(self) -> None:
-        """Ajusta altura dinâmica do painel de toasts e habilita clique apenas quando há item clicável."""
+        """Ajusta altura dinâmica do painel e habilita clique/hover sempre que houver toast ativo."""
         if self._painel_toast is None or self._visao_toast is None:
             return
         altura_dinamica = self._visao_toast.calcular_altura_necessaria()
         quadro_toast = _obter_quadro_toast(LARGURA_TOAST, altura_dinamica)
         self._painel_toast.setFrame_display_(quadro_toast, False)
         self._visao_toast.setFrame_(NSMakeRect(0.0, 0.0, LARGURA_TOAST, altura_dinamica))
-        tem_clicavel = self._visao_toast.possui_item_clicavel()
-        self._painel_toast.setIgnoresMouseEvents_(not tem_clicavel)
+        tem_ativo = self._visao_toast.quantidade_ativos() > 0
+        self._painel_toast.setIgnoresMouseEvents_(not tem_ativo)
+        try:
+            self._painel_toast.setAcceptsMouseMovedEvents_(tem_ativo)
+        except Exception:
+            pass
 
     def _reposicionar_painel_se_necessario(self) -> None:
         """Mantém os painéis posicionados na tela ativa caso o monitor/Space mude."""
@@ -2342,7 +2517,12 @@ class OverlayFlutuanteNativo:
                     self._sincronizar_geometria_e_clique_toast()
                     self._painel_toast.orderFrontRegardless()
                 elif self._toast_visivel and toast_ativo and self._painel_toast is not None and self._visao_toast is not None:
-                    self._painel_toast.setIgnoresMouseEvents_(not self._visao_toast.possui_item_clicavel())
+                    tem_ativo = self._visao_toast.quantidade_ativos() > 0
+                    self._painel_toast.setIgnoresMouseEvents_(not tem_ativo)
+                    try:
+                        self._painel_toast.setAcceptsMouseMovedEvents_(tem_ativo)
+                    except Exception:
+                        pass
 
                 if reafirmar and self._bolha_visivel and bolha_ativa and self._painel_bolha is not None:
                     quadro_bolha = _obter_quadro_bolha_recuperacao(TAMANHO_BOLHA_RECUPERACAO)

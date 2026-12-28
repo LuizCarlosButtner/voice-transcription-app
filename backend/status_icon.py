@@ -73,7 +73,7 @@ MODOS_ACIONAMENTO = [
 ]
 
 MODOS_BOLHA_RECUPERACAO = [
-    ("sempre", "Sempre exibir após falar (40s)"),
+    ("sempre", "Sempre exibir após falar (60s)"),
     ("somente_falha", "Somente se falhar foco/inserção"),
     ("desativada", "Desativada"),
 ]
@@ -264,6 +264,15 @@ class AplicativoBandejaVoz(rumps.App):
             1 if getattr(configuracoes, "insercao_progressiva_ativa", True) else 0
         )
         self.menu_streaming_fatias.add(self.item_streaming_insercao)
+
+        self.item_corte_inteligente_pausa = rumps.MenuItem(
+            "Corte Inteligente na Pausa (VAD)",
+            callback=self.ao_alternar_corte_inteligente_pausa,
+        )
+        self.item_corte_inteligente_pausa.state = (
+            1 if getattr(configuracoes, "corte_inteligente_pausa_ativo", True) else 0
+        )
+        self.menu_streaming_fatias.add(self.item_corte_inteligente_pausa)
         self.menu.add(self.menu_streaming_fatias)
 
         # 6. Submenu de Recuperação de Áudios Pendentes e Notificação Pós-Fala
@@ -271,7 +280,7 @@ class AplicativoBandejaVoz(rumps.App):
         self.menu.add(self.menu_recuperacao)
         self._atualizar_menu_recuperacao()
 
-        duracao_rec_menu = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 40) or 40)
+        duracao_rec_menu = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 60) or 60)
         self.menu_bolha_recuperacao = rumps.MenuItem(f"🫧 Recuperação Pós-Fala ({duracao_rec_menu}s)")
         self._itens_formato_recuperacao: dict[str, rumps.MenuItem] = {}
         self._itens_modo_bolha: dict[str, rumps.MenuItem] = {}
@@ -526,8 +535,11 @@ class AplicativoBandejaVoz(rumps.App):
                 self.item_streaming_insercao.state = (
                     1 if getattr(cfg, "insercao_progressiva_ativa", True) else 0
                 )
+                self.item_corte_inteligente_pausa.state = (
+                    1 if getattr(cfg, "corte_inteligente_pausa_ativo", True) else 0
+                )
 
-                dur_rec = int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 40) or 40)
+                dur_rec = int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 60) or 60)
                 self.menu_bolha_recuperacao.title = f"🫧 Recuperação Pós-Fala ({dur_rec}s)"
                 fmt_rec = getattr(cfg, "formato_notificacao_recuperacao", "toast") or "toast"
                 for codigo, item in self._itens_formato_recuperacao.items():
@@ -668,6 +680,18 @@ class AplicativoBandejaVoz(rumps.App):
             chave_grupo="streaming_cfg",
         )
 
+    def ao_alternar_corte_inteligente_pausa(self, remetente) -> None:
+        novo = not bool(remetente.state)
+        remetente.state = 1 if novo else 0
+        atualizar_configuracoes({"smart_pause_split_enabled": novo})
+        overlay_flutuante.exibir_toast(
+            "Corte inteligente na pausa (VAD)",
+            "Corta entre palavras antes dos 30s" if novo else "Corte fixo com overlap de segurança",
+            tipo="info",
+            duracao_segundos=2.5,
+            chave_grupo="streaming_cfg",
+        )
+
     def _criar_retorno_formato_recuperacao(self, chave_fmt: str):
         """Alterna o formato da recuperação pós-fala (Toast com barra %, Bolha, Ambos ou Desativada)."""
         def _ao_selecionar(_remetente) -> None:
@@ -737,7 +761,7 @@ class AplicativoBandejaVoz(rumps.App):
                 item.state = 1 if codigo == chave_modo else 0
             if chave_modo == "desativada":
                 overlay_flutuante.ocultar_bolha_recuperacao(estourar=False)
-            dur = int(getattr(obter_configuracoes(), "duracao_bolha_recuperacao_segundos", 40) or 40)
+            dur = int(getattr(obter_configuracoes(), "duracao_bolha_recuperacao_segundos", 60) or 60)
             rotulo = dict(MODOS_BOLHA_RECUPERACAO).get(chave_modo, chave_modo)
             _notificar_usuario(
                 "Voice Transcription",
@@ -841,7 +865,7 @@ class AplicativoBandejaVoz(rumps.App):
         if modo_rec == "somente_falha" and inserido_confirmado:
             return
 
-        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 40))
+        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 60))
 
         if formato_rec in ("toast", "ambos") and bool(getattr(configuracoes, "exibir_toasts_nativos", True)):
             rotulo_acao = (
