@@ -3,7 +3,7 @@
 [![Plataforma](https://img.shields.io/badge/macOS-13%2B%20Nativo-111827?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20Loopback-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Testes](https://img.shields.io/badge/Testes-114%20Automatizados-16A34A?logo=pytest&logoColor=white)](.github/workflows/testes.yml)
+[![Testes](https://img.shields.io/badge/Testes-115%20Automatizados-16A34A?logo=pytest&logoColor=white)](.github/workflows/testes.yml)
 [![Licença](https://img.shields.io/badge/Licen%C3%A7a-MIT-6366F1)](LICENSE)
 
 **Ditador de voz universal de baixíssima latência para macOS** com roteamento automático multi-chave (**BYOK estilo OpenRouter**), quarentena isolada por escopo (`STT`, `LLM`, `Decisão`), anti-alucinação em 3 camadas, corte semântico de frases com **Gemini Decision 2 + failover Laya local + VAD v2**, animações vetoriais de inserção no cursor e painel web moderno em tempo real.
@@ -69,7 +69,7 @@ No instante exato da colagem no input (mesmo com o toast ainda visível), um pai
 | **Colisão Lateral** | `carro` — carrinho acelerando pela direita e batendo no input |
 | **Respingo de Água** | `agua` — gota cristalina em arco com respingo radial |
 
-Inclui modos `aleatorio` e `desativado`, intensidade `sutil` / `normal` e botão **Testar no input** no Painel Web.
+Inclui modos `aleatorio` e `desativado`, intensidade `sutil` / `normal`, **galeria com filtros na aba Preferências**, atalho de prévia no **Estúdio** e submenu **`✨ Animação no Cursor`** na barra de menus do macOS.
 
 ### 5. Toasts Nativos Elegantes, Recuo na Saída, Duração Dinâmica e Central `🔔`
 - **Curva de saída com antecipação (60fps)**: antes de deslizar para a direita e sumir na gaveta, todo toast faz um recuo rápido à esquerda (`-14px` em `0–60ms`) e dispara com aceleração exponencial (`60–260ms`).

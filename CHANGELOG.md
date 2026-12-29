@@ -4,6 +4,18 @@ Todas as mudanças notáveis deste projeto são documentadas neste arquivo, segu
 
 ---
 
+## [3.2.0] - 2026-12-29
+
+### Melhorado
+- **Design System Unificado do Painel Web (`frontend/index.html`, `frontend/css/style.css`, `frontend/js/app.js`)**:
+  - Reestruturação completa da aba **Preferências & Animações** com pílulas de navegação rápida, `<fieldset class="grupo-preferencias">` sem corte de borda por `<legend>`, grades de formulário alinhadas sem mistura de switches com inputs numéricos, `appearance: none` padronizado em `<select>` e barra sticky de salvamento com indicador de alterações pendentes.
+  - **Galeria de 15 Animações de Inserção no Cursor + Ondas + Toasts agora em destaque nas Preferências**: palco de destaque do personagem selecionado, filtros por categoria (`Energia & Magia`, `Portal Redemoinho`, `Arremesso & Colisão`, `Sorteio & Off`) e acesso rápido no **Estúdio** (`#resumo-visual-estudio`).
+  - **Submenu `✨ Animação no Cursor` na barra de menus do macOS (`backend/status_icon.py`)**: seleção direta dos 15 personagens, `Aleatório`, `Desativado`, intensidade (`Sutil`/`Normal`) e prévia imediata.
+  - Marcas clicáveis matematicamente proporcionais (`Off`, `30s`, `1 min` ... `5 min`) no slider de fatias, cabeçalho `Cache-Control: no-cache, must-revalidate` + `?v=3.2.0` para evitar CSS/JS cacheado e suporte completo a `forced-colors` e atualização dinâmica de `<title>`.
+  - Novo teste automatizado de integridade estrutural do DOM e cache-busting (`115/115` testes passando).
+
+---
+
 ## [3.1.0] - 2026-12-28
 
 ### Adicionado

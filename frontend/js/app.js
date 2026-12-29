@@ -18,6 +18,41 @@ const MAPA_SUBTITULOS_TOM = {
   formal: "Polido e executivo",
 };
 
+const MAPA_NOMES_ARQUETIPOS = {
+  raio: "⚡ Raio Elétrico",
+  portal_redemoinho: "🌀 Portal Redemoinho",
+  arremesso: "🔨 Arremesso Físico",
+  feixe_energia: "🔥 Feixe de Energia",
+  magia: "✨ Magia Arcana",
+  colisao: "🚗 Colisão no Input",
+  agua: "💧 Gota & Respingo",
+  sorteio: "🎲 Sorteio Automático",
+  nenhum: "⊘ Desativado",
+};
+
+const MAPA_NOMES_ONDAS = {
+  ondas_fluida: "Ondas separadas",
+  barras_wave: "Barras em wave",
+  sanfona_fft: "Sanfona lateral",
+  gemini_barras: "Gemini minimal",
+  capsula_superwhisper: "Cápsula clássica",
+};
+
+const MAPA_NOMES_TOASTS = {
+  escadinha_gaveta: "Prédio em gaveta",
+  compacto_minimal: "Pílulas compactas",
+  unico_classico: "Toast único",
+};
+
+const MAPA_TITULOS_ABAS = {
+  "tab-studio": "Voice Transcription — Estúdio",
+  "tab-history": "Voice Transcription — Histórico",
+  "tab-health": "Voice Transcription — Saúde & Motores",
+  "tab-settings": "Voice Transcription — Preferências & Animações",
+  "tab-notifications": "Voice Transcription — Alertas",
+  "tab-about": "Voice Transcription — Guia",
+};
+
 const ORDEM_ETAPAS_DIAGNOSTICO = [
   "armazenamento_banco",
   "chaves_provedores",
@@ -183,9 +218,26 @@ const campoAutoReiniciar = document.getElementById("setting-auto-restart");
 // Referências Slider de Fatias, Animações de Inserção, Decisão e Sininho
 const sliderTamanhoFatia = document.getElementById("slider-tamanho-fatia");
 const valorSliderTamanhoFatia = document.getElementById("slider-tamanho-fatia-valor");
+const marcasSliderFatia = document.getElementById("marcas-slider-fatia");
 const galeriaAnimacoesInsercao = document.getElementById("galeria-animacoes-insercao");
+const filtrosGaleriaAnimacoes = document.getElementById("filtros-galeria-animacoes");
 const seletorIntensidadeAnimacao = document.getElementById("select-intensidade-animacao");
 const botaoTestarAnimacaoInsercao = document.getElementById("btn-testar-animacao-insercao");
+const iconeDestaqueAnimacao = document.getElementById("icone-destaque-animacao");
+const tituloDestaqueAnimacao = document.getElementById("titulo-destaque-animacao");
+const arquetipoDestaqueAnimacao = document.getElementById("arquetipo-destaque-animacao");
+const descricaoDestaqueAnimacao = document.getElementById("descricao-destaque-animacao");
+const resumoEstudioAnimacaoIcone = document.getElementById("resumo-estudio-animacao-icone");
+const resumoEstudioAnimacaoNome = document.getElementById("resumo-estudio-animacao-nome");
+const resumoEstudioAnimacaoDetalhe = document.getElementById("resumo-estudio-animacao-detalhe");
+const resumoEstudioOndaAtiva = document.getElementById("resumo-estudio-onda-ativa");
+const resumoEstudioToastAtivo = document.getElementById("resumo-estudio-toast-ativo");
+const botaoEstudioTestarAnimacao = document.getElementById("btn-estudio-testar-animacao");
+const botaoAbrirGaleriaAnimacoes = document.getElementById("btn-abrir-galeria-animacoes");
+const botaoIrChavesByok = document.getElementById("btn-ir-chaves-byok");
+const botaoPrefIrChavesByok = document.getElementById("btn-pref-ir-chaves-byok");
+const barraAcoesPreferencias = document.getElementById("barra-acoes-preferencias");
+const estadoAlteracoesPreferencias = document.getElementById("estado-alteracoes-preferencias");
 const contadorAbaNotificacoes = document.getElementById("tab-notifications-count");
 const listaNotificacoesCentral = document.getElementById("lista-notificacoes-central");
 const botaoAtualizarNotificacoes = document.getElementById("btn-atualizar-notificacoes");
@@ -204,6 +256,7 @@ const botaoTestarDecisao = document.getElementById("btn-testar-decision");
 
 let catalogoAnimacoesCache = [];
 let estiloAnimacaoInsercaoAtivo = "raio";
+let filtroCategoriaAnimacaoAtivo = "todos";
 let formularioDecisaoSujo = false;
 let ultimoValorSliderFatia = 60;
 let reativarMotorOndas = null;
@@ -256,14 +309,25 @@ document.addEventListener("DOMContentLoaded", () => {
   conectarFluxoEventosTempoReal();
 
   const aplicarHashAba = () => {
-    if (window.location.hash === "#saude") {
+    const hash = window.location.hash;
+    if (hash === "#saude") {
       const botaoSaude = document.getElementById("aba-btn-saude");
       if (botaoSaude) ativarAba(botaoSaude);
-    } else if (window.location.hash === "#notificacoes") {
+    } else if (hash === "#notificacoes") {
       const botaoNotif = document.getElementById("aba-btn-notificacoes");
       if (botaoNotif) {
         ativarAba(botaoNotif);
         carregarNotificacoesCentral(false);
+      }
+    } else if (hash === "#animacoes" || hash === "#preferencias") {
+      const botaoAjustes = document.getElementById("aba-btn-ajustes");
+      if (botaoAjustes) {
+        ativarAba(botaoAjustes);
+        if (hash === "#animacoes") {
+          requestAnimationFrame(() => {
+            document.getElementById("secao-animacoes-insercao")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+        }
       }
     }
   };
@@ -299,6 +363,31 @@ function sincronizarSliderTamanhoFatia(ativo, segundos) {
   const texto = formatarDuracaoFatiaLegivel(valorExibido);
   sliderTamanhoFatia.setAttribute("aria-valuetext", texto);
   if (valorSliderTamanhoFatia) valorSliderTamanhoFatia.textContent = texto;
+  marcasSliderFatia?.querySelectorAll(".marca-slider-fatia").forEach((marca) => {
+    const segMarca = parseInt(marca.dataset.segundos || "-1", 10);
+    marca.classList.toggle("ativo", segMarca === valorExibido);
+  });
+}
+
+function atualizarEstadoBarraPreferencias(sujo = formularioAjustesSujo) {
+  if (!barraAcoesPreferencias || !estadoAlteracoesPreferencias) return;
+  barraAcoesPreferencias.classList.toggle("tem-alteracoes", Boolean(sujo));
+  estadoAlteracoesPreferencias.textContent = sujo
+    ? "● Alterações pendentes — clique em Salvar preferências"
+    : "Preferências sincronizadas";
+}
+
+function rotuloArquetipoAmigavel(arquetipo) {
+  return MAPA_NOMES_ARQUETIPOS[arquetipo] || capitalizarTexto(String(arquetipo || "").replaceAll("_", " "));
+}
+
+function itemPertenceCategoriaAnimacao(item, categoria) {
+  if (!categoria || categoria === "todos") return true;
+  if (categoria === "energia_magia") return ["raio", "feixe_energia", "magia", "agua"].includes(item.arquetipo);
+  if (categoria === "portal_redemoinho") return item.arquetipo === "portal_redemoinho";
+  if (categoria === "arremesso_impacto") return ["arremesso", "colisao"].includes(item.arquetipo);
+  if (categoria === "controle") return ["sorteio", "nenhum"].includes(item.arquetipo);
+  return true;
 }
 
 async function carregarCatalogoAnimacoesInsercao() {
@@ -319,25 +408,82 @@ async function carregarCatalogoAnimacoesInsercao() {
 }
 
 function renderizarGaleriaAnimacoesInsercao() {
-  if (!galeriaAnimacoesInsercao) return;
   const extras = [
-    { id: "aleatorio", nome: "Aleatório", arquetipo: "sorteio", svg_url: "/assets/animacoes/svg/raio.svg" },
-    { id: "desativado", nome: "Desativado", arquetipo: "nenhum", svg_url: "" },
+    {
+      id: "aleatorio",
+      nome: "Aleatório",
+      arquetipo: "sorteio",
+      descricao: "Sorteia um dos 15 personagens automaticamente a cada colagem.",
+      svg_url: "/assets/animacoes/svg/raio.svg",
+    },
+    {
+      id: "desativado",
+      nome: "Desativado",
+      arquetipo: "nenhum",
+      descricao: "Cola o texto diretamente sem exibir animação no cursor.",
+      svg_url: "",
+    },
   ];
   const todos = [...catalogoAnimacoesCache, ...extras];
-  galeriaAnimacoesInsercao.innerHTML = todos.map((item) => {
+  const itemAtivo = todos.find((item) => item.id === estiloAnimacaoInsercaoAtivo) || todos[0];
+
+  if (itemAtivo) {
+    const midiaDestaque = itemAtivo.svg_url
+      ? `<img src="${escaparHtml(itemAtivo.svg_url)}" alt="" width="60" height="60">`
+      : `<div style="width:60px;height:60px;display:grid;place-items:center;font-size:26px;opacity:0.65;">⊘</div>`;
+    if (iconeDestaqueAnimacao) iconeDestaqueAnimacao.innerHTML = midiaDestaque;
+    if (tituloDestaqueAnimacao) tituloDestaqueAnimacao.textContent = itemAtivo.nome;
+    if (arquetipoDestaqueAnimacao) arquetipoDestaqueAnimacao.textContent = rotuloArquetipoAmigavel(itemAtivo.arquetipo);
+    if (descricaoDestaqueAnimacao) descricaoDestaqueAnimacao.textContent = itemAtivo.descricao || "";
+
+    if (resumoEstudioAnimacaoIcone) {
+      resumoEstudioAnimacaoIcone.innerHTML = itemAtivo.svg_url
+        ? `<img src="${escaparHtml(itemAtivo.svg_url)}" alt="" width="44" height="44">`
+        : `<div style="width:44px;height:44px;display:grid;place-items:center;font-size:20px;opacity:0.65;">⊘</div>`;
+    }
+    if (resumoEstudioAnimacaoNome) {
+      resumoEstudioAnimacaoNome.textContent = `${itemAtivo.nome} (${rotuloArquetipoAmigavel(itemAtivo.arquetipo)})`;
+    }
+    if (resumoEstudioAnimacaoDetalhe) {
+      resumoEstudioAnimacaoDetalhe.textContent = itemAtivo.descricao || "";
+    }
+  }
+
+  if (!galeriaAnimacoesInsercao) return;
+  const filtrados = todos.filter((item) => itemPertenceCategoriaAnimacao(item, filtroCategoriaAnimacaoAtivo));
+  galeriaAnimacoesInsercao.innerHTML = filtrados.map((item) => {
     const ativo = item.id === estiloAnimacaoInsercaoAtivo;
     const midia = item.svg_url
-      ? `<img src="${escaparHtml(item.svg_url)}" alt="" width="44" height="44" loading="lazy">`
-      : `<div style="width:44px;height:44px;display:grid;place-items:center;font-size:20px;opacity:0.65;">⊘</div>`;
+      ? `<img src="${escaparHtml(item.svg_url)}" alt="" width="48" height="48" loading="lazy">`
+      : `<div style="width:48px;height:48px;display:grid;place-items:center;font-size:22px;opacity:0.65;">⊘</div>`;
     return `
-      <button type="button" class="cartao-animacao-insercao${ativo ? " ativo" : ""}" data-animacao-estilo="${escaparHtml(item.id)}" aria-pressed="${ativo ? "true" : "false"}">
+      <button type="button" class="cartao-animacao-insercao${ativo ? " ativo" : ""}" data-animacao-estilo="${escaparHtml(item.id)}" aria-pressed="${ativo ? "true" : "false"}" title="${escaparHtml(item.descricao || item.nome)}">
         ${midia}
         <strong>${escaparHtml(item.nome)}</strong>
-        <span>${escaparHtml(item.arquetipo.replace("_", " "))}</span>
+        <span>${escaparHtml(rotuloArquetipoAmigavel(item.arquetipo))}</span>
       </button>
     `;
   }).join("");
+}
+
+async function testarAnimacaoInsercaoAgora() {
+  try {
+    const resp = await fetch(`${BASE_API}/visual/testar-animacao-insercao`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        style: estiloAnimacaoInsercaoAtivo,
+        intensity: seletorIntensidadeAnimacao?.value || "sutil",
+      }),
+    });
+    const dados = await resp.json();
+    exibirNotificacao(
+      dados.ok ? `Prévia disparada (${dados.estilo_disparado}) no cursor!` : "Animação desativada — escolha um estilo.",
+      dados.ok ? "sucesso" : "alerta"
+    );
+  } catch (erro) {
+    exibirNotificacao(`Erro ao testar animação: ${erro.message}`, "erro");
+  }
 }
 
 async function carregarNotificacoesCentral(silencioso = false) {
@@ -438,7 +584,52 @@ function configurarOuvintesEventos() {
     );
   });
 
-  // Eventos da galeria de animações de inserção
+  // Cliques nas marcas proporcionais do slider (Off, 30s, 1 min ... 5 min)
+  marcasSliderFatia?.addEventListener("click", async (ev) => {
+    const marca = ev.target.closest(".marca-slider-fatia");
+    if (!marca) return;
+    const seg = parseInt(marca.dataset.segundos || "60", 10);
+    const ativo = seg >= 30;
+    sincronizarSliderTamanhoFatia(ativo, ativo ? seg : 60);
+    await enviarAjusteRapido(
+      { chunk_seconds: ativo ? seg : 0 },
+      !ativo ? "Fatiamento desligado (áudio único)." : `Fatias ajustadas para ${formatarDuracaoFatiaLegivel(seg)}.`
+    );
+  });
+
+  // Navegação rápida de Preferências e atalhos para Galeria / BYOK
+  document.querySelector(".atalhos-preferencias")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-alvo-secao]");
+    if (!btn) return;
+    document.getElementById(btn.dataset.alvoSecao)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  botaoAbrirGaleriaAnimacoes?.addEventListener("click", () => {
+    const botaoAjustes = document.getElementById("aba-btn-ajustes");
+    if (botaoAjustes) ativarAba(botaoAjustes);
+    requestAnimationFrame(() => {
+      document.getElementById("secao-animacoes-insercao")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  [botaoIrChavesByok, botaoPrefIrChavesByok].forEach((btn) => {
+    btn?.addEventListener("click", () => {
+      const botaoSaude = document.getElementById("aba-btn-saude");
+      if (botaoSaude) ativarAba(botaoSaude);
+      requestAnimationFrame(() => {
+        document.getElementById("secao-byok-groq")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  });
+
+  // Filtros e eventos da galeria de animações de inserção
+  filtrosGaleriaAnimacoes?.addEventListener("click", (ev) => {
+    const pilula = ev.target.closest("[data-categoria-animacao]");
+    if (!pilula) return;
+    filtroCategoriaAnimacaoAtivo = pilula.dataset.categoriaAnimacao || "todos";
+    filtrosGaleriaAnimacoes.querySelectorAll(".filter-pill").forEach((p) => {
+      p.classList.toggle("active", p === pilula);
+    });
+    renderizarGaleriaAnimacoesInsercao();
+  });
   galeriaAnimacoesInsercao?.addEventListener("click", async (ev) => {
     const btn = ev.target.closest(".cartao-animacao-insercao");
     if (!btn) return;
@@ -453,25 +644,8 @@ function configurarOuvintesEventos() {
       `Intensidade da animação: ${seletorIntensidadeAnimacao.value}.`
     );
   });
-  botaoTestarAnimacaoInsercao?.addEventListener("click", async () => {
-    try {
-      const resp = await fetch(`${BASE_API}/visual/testar-animacao-insercao`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          style: estiloAnimacaoInsercaoAtivo,
-          intensity: seletorIntensidadeAnimacao?.value || "sutil",
-        }),
-      });
-      const dados = await resp.json();
-      exibirNotificacao(
-        dados.ok ? `Prévia disparada (${dados.estilo_disparado}) no cursor!` : "Animação desativada — escolha um estilo.",
-        dados.ok ? "sucesso" : "alerta"
-      );
-    } catch (erro) {
-      exibirNotificacao(`Erro ao testar animação: ${erro.message}`, "erro");
-    }
-  });
+  botaoTestarAnimacaoInsercao?.addEventListener("click", testarAnimacaoInsercaoAgora);
+  botaoEstudioTestarAnimacao?.addEventListener("click", testarAnimacaoInsercaoAgora);
 
   // Eventos da Central de Notificações (Sininho)
   document.getElementById("aba-btn-notificacoes")?.addEventListener("click", () => carregarNotificacoesCentral(false));
@@ -579,6 +753,7 @@ function configurarOuvintesEventos() {
     formularioAjustesSujo = false;
     formularioByokSujo = false;
     formularioDecisaoSujo = false;
+    atualizarEstadoBarraPreferencias(false);
     carregarStatus(false);
     carregarHistorico(false, true);
     carregarNotificacoesCentral(true);
@@ -592,10 +767,12 @@ function configurarOuvintesEventos() {
   // Protege edições não salvas contra sobrescrita durante o polling de 4.5s
   formularioConfiguracoes?.addEventListener("input", () => {
     formularioAjustesSujo = true;
+    atualizarEstadoBarraPreferencias(true);
     atualizarRotuloBotaoLimpeza();
   });
   formularioConfiguracoes?.addEventListener("change", () => {
     formularioAjustesSujo = true;
+    atualizarEstadoBarraPreferencias(true);
     atualizarRotuloBotaoLimpeza();
   });
   [
@@ -836,8 +1013,13 @@ function ativarAba(botaoSelecionado) {
     painel.classList.toggle("active", ativo);
     painel.hidden = !ativo;
   });
+  if (MAPA_TITULOS_ABAS[idAlvo]) {
+    document.title = MAPA_TITULOS_ABAS[idAlvo];
+  }
   if (idAlvo === "tab-studio") {
     redimensionarCanvasAltaDefinicao();
+    if (typeof reativarMotorOndas === "function") reativarMotorOndas();
+  } else if (idAlvo === "tab-settings") {
     if (typeof reativarMotorOndas === "function") reativarMotorOndas();
   } else if (idAlvo === "tab-health") {
     carregarLogsAplicativo();
@@ -1471,6 +1653,12 @@ function sincronizarSeletoresVisuais(estOnda, estToast) {
     c.classList.toggle("ativo", ativo);
     c.setAttribute("aria-pressed", ativo ? "true" : "false");
   });
+  if (resumoEstudioOndaAtiva) {
+    resumoEstudioOndaAtiva.textContent = `Ondas: ${MAPA_NOMES_ONDAS[estiloOverlayAtivo] || estiloOverlayAtivo}`;
+  }
+  if (resumoEstudioToastAtivo) {
+    resumoEstudioToastAtivo.textContent = `Toast: ${MAPA_NOMES_TOASTS[estiloToastAtivo] || estiloToastAtivo}`;
+  }
 }
 
 async function atualizarTomVoz(chaveTom) {
@@ -1551,6 +1739,10 @@ async function salvarConfiguracoes(evento) {
     language: campoIdioma?.value || "pt",
     groq_stt_model: (campoModeloStt?.value || "").trim() || "whisper-large-v3-turbo",
     groq_llm_model: (campoModeloLlm?.value || "").trim() || "qwen/qwen3.8-27b",
+    overlay_style: estiloOverlayAtivo,
+    toast_style: estiloToastAtivo,
+    insertion_animation_style: estiloAnimacaoInsercaoAtivo,
+    insertion_animation_intensity: seletorIntensidadeAnimacao?.value || "sutil",
   };
   if (botaoSalvarAjustes) botaoSalvarAjustes.disabled = true;
   try {
@@ -1562,6 +1754,7 @@ async function salvarConfiguracoes(evento) {
     if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
     const dados = await resposta.json();
     formularioAjustesSujo = false;
+    atualizarEstadoBarraPreferencias(false);
     estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados, autostart_installed: carga.auto_start_login };
     atualizarInterfaceStatus(estadoPainel.configuracoes);
     exibirNotificacao("Preferências salvas.", "sucesso");
@@ -1643,6 +1836,7 @@ async function restaurarPadroes() {
     formularioAjustesSujo = false;
     formularioByokSujo = false;
     formularioDecisaoSujo = false;
+    atualizarEstadoBarraPreferencias(false);
     estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados };
     atualizarInterfaceStatus(estadoPainel.configuracoes);
     await carregarStatus(true);
@@ -1880,11 +2074,11 @@ function renderizarStatusMotores(status) {
   if (listaMotoresDetalhe) {
     const cadeia = (status.cadeia_ativa || []).map(formatarNomeProvedor).join(" → ");
     listaMotoresDetalhe.innerHTML = `
-      <div><strong>Ordem da cascata:</strong> ${escaparHtml(cadeia)}</div>
-      <div><strong>Groq:</strong> ${escaparHtml(status.groq?.detalhe || "")}</div>
-      <div><strong>Apple Speech Nativo:</strong> ${escaparHtml(status.apple_speech?.detalhe || "")}</div>
-      <div><strong>whisper.cpp Local:</strong> ${escaparHtml(status.whisper_local?.detalhe || "")}</div>
-      <div><strong>Último motor que concluiu:</strong> ${escaparHtml(formatarNomeProvedor(status.ultimo_provedor || "none"))}</div>
+      <div class="item-resumo-motor"><strong>Ordem da cascata</strong><span>${escaparHtml(cadeia)}</span></div>
+      <div class="item-resumo-motor"><strong>Groq Cloud</strong><span>${escaparHtml(status.groq?.detalhe || "")}</span></div>
+      <div class="item-resumo-motor"><strong>Apple Speech Nativo</strong><span>${escaparHtml(status.apple_speech?.detalhe || "")}</span></div>
+      <div class="item-resumo-motor"><strong>whisper.cpp Local</strong><span>${escaparHtml(status.whisper_local?.detalhe || "")}</span></div>
+      <div class="item-resumo-motor"><strong>Último motor concluído</strong><span>${escaparHtml(formatarNomeProvedor(status.ultimo_provedor || "none"))}</span></div>
     `;
   }
 }
@@ -2306,76 +2500,82 @@ function iniciarMotorOndasBrancas() {
 
   const miniPrevias = Array.from(document.querySelectorAll(".preview-onda-canvas"));
   const painelEstudio = document.getElementById("tab-studio");
+  const painelPreferencias = document.getElementById("tab-settings");
   const consultaMovimentoReduzido = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let idQuadroAtivo = 0;
 
   const desenhar = (tempoMs) => {
     idQuadroAtivo = 0;
     const movimentoReduzido = Boolean(consultaMovimentoReduzido?.matches);
-    const abaOculta = Boolean(painelEstudio?.hidden || document.hidden);
-    if (abaOculta) {
+    const estudioVisivel = Boolean(painelEstudio && !painelEstudio.hidden);
+    const preferenciasVisivel = Boolean(painelPreferencias && !painelPreferencias.hidden);
+    if (document.hidden || (!estudioVisivel && !preferenciasVisivel)) {
       return;
     }
 
     const tempo = movimentoReduzido ? 0.5 : tempoMs * 0.001;
-    const dpr = window.devicePixelRatio || 1;
-    const largura = canvasVisualizador.width / dpr;
-    const altura = canvasVisualizador.height / dpr;
+    if (estudioVisivel) {
+      const dpr = window.devicePixelRatio || 1;
+      const largura = canvasVisualizador.width / dpr;
+      const altura = canvasVisualizador.height / dpr;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    let nivelAlvo = 0;
-    const bandasAlvo = new Array(13).fill(0);
+      let nivelAlvo = 0;
+      const bandasAlvo = new Array(13).fill(0);
 
-    if (estadoPainel.gravandoNoNavegador && analisadorAudio && bufferDominioTempo) {
-      analisadorAudio.getByteFrequencyData(bufferDominioTempo);
-      let soma = 0;
-      const passo = Math.max(1, Math.floor((bufferDominioTempo.length * 0.55) / 13));
-      for (let b = 0; b < 13; b += 1) {
-        let acc = 0;
-        for (let k = 0; k < passo; k += 1) {
-          acc += bufferDominioTempo[Math.min(bufferDominioTempo.length - 1, b * passo + k)] || 0;
-        }
-        const val = Math.min(1, Math.max(0, (acc / passo - 18) / 145));
-        bandasAlvo[b] = val;
-        soma += val;
-      }
-      nivelAlvo = Math.min(1, (soma / 13) * 1.6);
-    } else if (modoVisualCanvas === "listening") {
-      nivelAlvo = Math.min(1, Math.max(0, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.6));
-      const remotas = estadoPainel.estadoDaemon.bandas_voz;
-      if (Array.isArray(remotas) && remotas.length > 0) {
+      if (estadoPainel.gravandoNoNavegador && analisadorAudio && bufferDominioTempo) {
+        analisadorAudio.getByteFrequencyData(bufferDominioTempo);
+        let soma = 0;
+        const passo = Math.max(1, Math.floor((bufferDominioTempo.length * 0.55) / 13));
         for (let b = 0; b < 13; b += 1) {
-          bandasAlvo[b] = Math.min(1, Math.max(0, Number(remotas[Math.min(b, remotas.length - 1)] || 0)));
+          let acc = 0;
+          for (let k = 0; k < passo; k += 1) {
+            acc += bufferDominioTempo[Math.min(bufferDominioTempo.length - 1, b * passo + k)] || 0;
+          }
+          const val = Math.min(1, Math.max(0, (acc / passo - 18) / 145));
+          bandasAlvo[b] = val;
+          soma += val;
         }
+        nivelAlvo = Math.min(1, (soma / 13) * 1.6);
+      } else if (modoVisualCanvas === "listening") {
+        nivelAlvo = Math.min(1, Math.max(0, Number(estadoPainel.estadoDaemon.nivel_voz || 0) * 1.6));
+        const remotas = estadoPainel.estadoDaemon.bandas_voz;
+        if (Array.isArray(remotas) && remotas.length > 0) {
+          for (let b = 0; b < 13; b += 1) {
+            bandasAlvo[b] = Math.min(1, Math.max(0, Number(remotas[Math.min(b, remotas.length - 1)] || 0)));
+          }
+        }
+      } else if (modoVisualCanvas === "processing") {
+        nivelAlvo = 0.48;
+        for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.35 + 0.25 * Math.sin(tempo * 4 - b * 0.5);
+      } else {
+        nivelAlvo = 0.14;
+        for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.10 + 0.08 * (0.5 + 0.5 * Math.sin(tempo * 2.1 - b * 0.4));
       }
-    } else if (modoVisualCanvas === "processing") {
-      nivelAlvo = 0.48;
-      for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.35 + 0.25 * Math.sin(tempo * 4 - b * 0.5);
-    } else {
-      nivelAlvo = 0.14;
-      for (let b = 0; b < 13; b += 1) bandasAlvo[b] = 0.10 + 0.08 * (0.5 + 0.5 * Math.sin(tempo * 2.1 - b * 0.4));
+
+      const fatorNivel = nivelAlvo > nivelVisualSuavizado ? 0.45 : 0.18;
+      nivelVisualSuavizado += (nivelAlvo - nivelVisualSuavizado) * fatorNivel;
+      for (let b = 0; b < 13; b += 1) {
+        const f = bandasAlvo[b] > bandasSuavizadasCanvas[b] ? 0.55 : 0.22;
+        bandasSuavizadasCanvas[b] += (bandasAlvo[b] - bandasSuavizadasCanvas[b]) * f;
+      }
+
+      desenharEstiloOnda(ctx, largura, altura, tempo, estiloOverlayAtivo, nivelVisualSuavizado, bandasSuavizadasCanvas);
     }
 
-    const fatorNivel = nivelAlvo > nivelVisualSuavizado ? 0.45 : 0.18;
-    nivelVisualSuavizado += (nivelAlvo - nivelVisualSuavizado) * fatorNivel;
-    for (let b = 0; b < 13; b += 1) {
-      const f = bandasAlvo[b] > bandasSuavizadasCanvas[b] ? 0.55 : 0.22;
-      bandasSuavizadasCanvas[b] += (bandasAlvo[b] - bandasSuavizadasCanvas[b]) * f;
+    if (preferenciasVisivel && miniPrevias.length > 0) {
+      const nivelDemonstracao = movimentoReduzido ? 0.55 : (0.52 + 0.38 * (0.5 + 0.5 * Math.sin(tempo * 2.6)));
+      const bandasDemonstracao = new Array(13).fill(0).map((_, i) =>
+        Math.max(0.12, Math.min(1, nivelDemonstracao * (0.55 + 0.45 * Math.sin(tempo * 3.8 - i * 0.55))))
+      );
+      miniPrevias.forEach((canvasMini) => {
+        const ctxMini = canvasMini.getContext("2d");
+        if (ctxMini) {
+          desenharEstiloOnda(ctxMini, canvasMini.width, canvasMini.height, tempo, canvasMini.dataset.estilo || "ondas_fluida", nivelDemonstracao, bandasDemonstracao);
+        }
+      });
     }
-
-    desenharEstiloOnda(ctx, largura, altura, tempo, estiloOverlayAtivo, nivelVisualSuavizado, bandasSuavizadasCanvas);
-
-    const nivelDemonstracao = movimentoReduzido ? 0.55 : (0.52 + 0.38 * (0.5 + 0.5 * Math.sin(tempo * 2.6)));
-    const bandasDemonstracao = new Array(13).fill(0).map((_, i) =>
-      Math.max(0.12, Math.min(1, nivelDemonstracao * (0.55 + 0.45 * Math.sin(tempo * 3.8 - i * 0.55))))
-    );
-    miniPrevias.forEach((canvasMini) => {
-      const ctxMini = canvasMini.getContext("2d");
-      if (ctxMini) {
-        desenharEstiloOnda(ctxMini, canvasMini.width, canvasMini.height, tempo, canvasMini.dataset.estilo || "ondas_fluida", nivelDemonstracao, bandasDemonstracao);
-      }
-    });
 
     // Com prefers-reduced-motion em repouso, desenha um único frame estático e pausa rAF (0% CPU)
     if (movimentoReduzido && modoVisualCanvas === "idle" && !estadoPainel.gravandoNoNavegador) {
@@ -2385,7 +2585,9 @@ function iniciarMotorOndasBrancas() {
   };
 
   const agendarQuadro = () => {
-    if (!idQuadroAtivo && !document.hidden && !painelEstudio?.hidden) {
+    const estudioVisivel = Boolean(painelEstudio && !painelEstudio.hidden);
+    const preferenciasVisivel = Boolean(painelPreferencias && !painelPreferencias.hidden);
+    if (!idQuadroAtivo && !document.hidden && (estudioVisivel || preferenciasVisivel)) {
       idQuadroAtivo = requestAnimationFrame(desenhar);
     }
   };

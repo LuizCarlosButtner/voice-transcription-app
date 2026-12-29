@@ -505,3 +505,42 @@ def test_arquivos_estaticos_painel_web_e_elementos_essenciais(
     assert resp_js.status_code == 200
     assert "javascript" in resp_js.headers.get("content-type", "")
     assert len(resp_js.text) > 100
+
+
+def test_integridade_estrutural_dom_painel_web_e_animacoes_em_preferencias(
+    cliente_painel: TestClient,
+):
+    """Garante zero IDs duplicados, labels válidos, refs JS íntegras, animações em Preferências e no-cache."""
+    import re
+    from collections import Counter
+
+    raiz_projeto = Path(__file__).resolve().parent.parent
+    html = (raiz_projeto / "frontend" / "index.html").read_text(encoding="utf-8")
+    js = (raiz_projeto / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
+
+    ids_html = re.findall(r'\bid="([^"]+)"', html)
+    duplicados = [k for k, v in Counter(ids_html).items() if v > 1]
+    assert duplicados == [], f"IDs duplicados em index.html: {duplicados}"
+
+    conjunto_ids = set(ids_html)
+    fors_html = re.findall(r'\bfor="([^"]+)"', html)
+    labels_orfaos = [f for f in fors_html if f not in conjunto_ids]
+    assert labels_orfaos == [], f"Labels com for= sem alvo em index.html: {labels_orfaos}"
+
+    refs_js = re.findall(r'document\.getElementById\("([^"]+)"\)', js)
+    refs_ausentes = [r for r in refs_js if r not in conjunto_ids]
+    assert refs_ausentes == [], f"getElementById ausentes no DOM: {refs_ausentes}"
+
+    # Animações precisam estar acessíveis dentro da aba Preferências (#tab-settings)
+    pos_settings = html.find('id="tab-settings"')
+    pos_animacoes = html.find('id="secao-animacoes-insercao"')
+    pos_galeria = html.find('id="galeria-animacoes-insercao"')
+    pos_notificacoes = html.find('id="tab-notifications"')
+    assert pos_settings != -1 and pos_notificacoes != -1
+    assert pos_settings < pos_animacoes < pos_galeria < pos_notificacoes
+
+    # Cache-Control: no-cache para HTML, CSS e JS estáticos
+    for rota in ("/", "/css/style.css", "/js/app.js"):
+        resp = cliente_painel.get(rota)
+        assert resp.status_code == 200
+        assert "no-cache" in resp.headers.get("cache-control", "").lower()

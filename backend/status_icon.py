@@ -22,6 +22,10 @@ import pyperclip
 import rumps
 from PyObjCTools import AppHelper
 
+from animacoes_insercao import (
+    CATALOGO_ANIMACOES_INSERCAO,
+    motor_animacoes_insercao,
+)
 from autostart import (
     autoinicio_esta_instalado,
     desinstalar_autoinicio,
@@ -39,6 +43,7 @@ from config import (
 from daemon import calcular_duracao_recuperacao_segundos
 from floating_overlay import overlay_flutuante
 from history import gerenciador_historico
+from input_hunter import obter_coordenada_cursor_ou_campo_focado
 from inserter import inseridor
 from protocolo_inicializacao import protocolo_inicializacao
 from registrador_logs import obter_caminho_arquivo_log, registrar_evento
@@ -372,6 +377,55 @@ class AplicativoBandejaVoz(rumps.App):
             self.menu_estilo_overlay.add(item_est)
         self.menu.add(self.menu_estilo_overlay)
 
+        self.menu_animacao_insercao = rumps.MenuItem("✨ Animação no Cursor")
+        self._itens_animacao_insercao: dict[str, rumps.MenuItem] = {}
+        self._itens_intensidade_animacao: dict[str, rumps.MenuItem] = {}
+        animacao_ativa = getattr(configuracoes, "animacao_insercao_estilo", "raio") or "raio"
+        intensidade_ativa = getattr(configuracoes, "animacao_insercao_intensidade", "sutil") or "sutil"
+
+        self.menu_animacao_insercao.add(
+            rumps.MenuItem(
+                "▶ Testar Animação Agora",
+                callback=self.ao_testar_animacao_insercao_menu,
+            )
+        )
+        self.menu_animacao_insercao.add(
+            rumps.MenuItem(
+                "Abrir Galeria de Animações (Web)...",
+                callback=self.ao_abrir_galeria_animacoes_web,
+            )
+        )
+        self.menu_animacao_insercao.add(rumps.separator)
+
+        opcoes_animacao = [
+            ("aleatorio", "🎲 Aleatório (Sorteia a cada colagem)"),
+            *[(item["id"], item["nome"]) for item in CATALOGO_ANIMACOES_INSERCAO],
+            ("desativado", "⊘ Desativado (Sem animação)"),
+        ]
+        for chave_anim, rotulo_anim in opcoes_animacao:
+            item_anim = rumps.MenuItem(
+                rotulo_anim,
+                callback=self._criar_retorno_animacao_insercao(chave_anim),
+            )
+            item_anim.state = 1 if chave_anim == animacao_ativa else 0
+            self._itens_animacao_insercao[chave_anim] = item_anim
+            self.menu_animacao_insercao.add(item_anim)
+
+        self.menu_animacao_insercao.add(rumps.separator)
+        for chave_int, rotulo_int in (
+            ("sutil", "Intensidade: Sutil"),
+            ("normal", "Intensidade: Normal"),
+        ):
+            item_int = rumps.MenuItem(
+                rotulo_int,
+                callback=self._criar_retorno_intensidade_animacao(chave_int),
+            )
+            item_int.state = 1 if chave_int == intensidade_ativa else 0
+            self._itens_intensidade_animacao[chave_int] = item_int
+            self.menu_animacao_insercao.add(item_int)
+
+        self.menu.add(self.menu_animacao_insercao)
+
         self.menu_estilo_toast = rumps.MenuItem("🔔 Toasts & Progresso")
         self._itens_estilo_toast: dict[str, rumps.MenuItem] = {}
         self._itens_modo_toasts_fatias: dict[str, rumps.MenuItem] = {}
@@ -600,6 +654,13 @@ class AplicativoBandejaVoz(rumps.App):
 
                 for codigo, item in self._itens_estilo_overlay.items():
                     item.state = 1 if codigo == (cfg.estilo_overlay or "ondas_fluida") else 0
+
+                anim_ativa = getattr(cfg, "animacao_insercao_estilo", "raio") or "raio"
+                for codigo, item in self._itens_animacao_insercao.items():
+                    item.state = 1 if codigo == anim_ativa else 0
+                int_ativa = getattr(cfg, "animacao_insercao_intensidade", "sutil") or "sutil"
+                for codigo, item in self._itens_intensidade_animacao.items():
+                    item.state = 1 if codigo == int_ativa else 0
 
                 self.item_toasts_nativos_rapido.state = (
                     1 if getattr(cfg, "exibir_toasts_nativos", True) else 0
@@ -1004,6 +1065,68 @@ class AplicativoBandejaVoz(rumps.App):
             )
 
         return _ao_selecionar
+
+    def _criar_retorno_animacao_insercao(self, chave_animacao: str):
+        """Gera callback para trocar a animação de inserção no cursor pela barra de menus."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"insertion_animation_style": chave_animacao})
+            for codigo, item in self._itens_animacao_insercao.items():
+                item.state = 1 if codigo == chave_animacao else 0
+            nomes_mapa = {
+                "aleatorio": "Aleatório",
+                "desativado": "Desativado",
+                **{item["id"]: item["nome"] for item in CATALOGO_ANIMACOES_INSERCAO},
+            }
+            rotulo = nomes_mapa.get(chave_animacao, chave_animacao)
+            overlay_flutuante.exibir_toast(
+                "Animação no cursor atualizada",
+                rotulo,
+                tipo="info",
+                duracao_segundos=2.5,
+                chave_grupo="animacao_insercao",
+            )
+
+        return _ao_selecionar
+
+    def _criar_retorno_intensidade_animacao(self, chave_intensidade: str):
+        """Gera callback para alternar a intensidade (Sutil/Normal) da animação de inserção."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"insertion_animation_intensity": chave_intensidade})
+            for codigo, item in self._itens_intensidade_animacao.items():
+                item.state = 1 if codigo == chave_intensidade else 0
+            overlay_flutuante.exibir_toast(
+                "Intensidade da animação",
+                chave_intensidade.capitalize(),
+                tipo="info",
+                duracao_segundos=2.2,
+                chave_grupo="animacao_insercao",
+            )
+
+        return _ao_selecionar
+
+    def ao_testar_animacao_insercao_menu(self, _remetente) -> None:
+        """Dispara uma prévia da animação de inserção ativa diretamente pelo menu."""
+        cfg = obter_configuracoes()
+        coord = obter_coordenada_cursor_ou_campo_focado()
+        estilo_disparado = motor_animacoes_insercao.disparar_na_colagem(
+            alvo_x=float(coord.get("x", 720.0)),
+            alvo_y=float(coord.get("y", 420.0)),
+            estilo_forcado=getattr(cfg, "animacao_insercao_estilo", "raio"),
+            intensidade_forcada=getattr(cfg, "animacao_insercao_intensidade", "sutil"),
+        )
+        if estilo_disparado is None:
+            overlay_flutuante.exibir_toast(
+                "Animação desativada",
+                "Escolha um personagem no submenu ✨ Animação no Cursor.",
+                tipo="alerta",
+                duracao_segundos=2.6,
+                chave_grupo="animacao_insercao",
+            )
+
+    def ao_abrir_galeria_animacoes_web(self, _remetente) -> None:
+        """Abre o Painel Web diretamente na galeria de animações em Preferências."""
+        configuracoes = obter_configuracoes()
+        webbrowser.open(f"http://127.0.0.1:{configuracoes.porta}/#animacoes")
 
     def _criar_retorno_estilo_toast(self, chave_estilo: str):
         """Gera callback para trocar o estilo da pilha de toasts."""

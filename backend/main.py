@@ -241,7 +241,7 @@ async def ciclo_vida_aplicacao(aplicacao: FastAPI):
 app = FastAPI(
     title="Voice Transcription Daemon & API",
     description="Backend local para transcrição universal de voz no macOS",
-    version="3.1.0",
+    version="3.2.0",
     lifespan=ciclo_vida_aplicacao,
 )
 
@@ -355,6 +355,9 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
     resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
     resposta.headers.setdefault("X-Frame-Options", "DENY")
     resposta.headers.setdefault("Referrer-Policy", "no-referrer")
+    caminho_req = requisicao.url.path
+    if caminho_req == "/" or caminho_req.endswith((".html", ".css", ".js")):
+        resposta.headers["Cache-Control"] = "no-cache, must-revalidate"
     return resposta
 
 

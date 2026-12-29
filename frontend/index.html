@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Voice Transcription — Estúdio</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%230b0c0f%22/><rect x=%226%22 y=%2212%22 width=%223%22 height=%228%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2211%22 y=%228%22 width=%223%22 height=%2216%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2216%22 y=%225%22 width=%223%22 height=%2222%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2221%22 y=%229%22 width=%223%22 height=%2214%22 rx=%221.5%22 fill=%22%23ffffff%22/><rect x=%2226%22 y=%2213%22 width=%222.5%22 height=%226%22 rx=%221.25%22 fill=%22%23ffffff%22/></svg>">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=3.2.0">
 </head>
 <body class="tema-escuro">
   <a href="#conteudo-principal" class="atalho-conteudo visualmente-oculto">Pular para o conteúdo principal</a>
@@ -20,7 +20,7 @@
         </div>
         <div>
           <h1 class="marca-titulo">Voice Transcription</h1>
-          <p class="marca-sub">macOS · v3.1</p>
+          <p class="marca-sub">macOS · v3.2</p>
         </div>
       </div>
 
@@ -53,6 +53,7 @@
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           <span>Preferências</span>
+          <span class="tab-counter">15✨</span>
         </button>
 
         <button type="button" class="tab-btn" role="tab" id="aba-btn-notificacoes" aria-selected="false" aria-controls="tab-notifications" data-tab="tab-notifications" tabindex="-1">
@@ -91,7 +92,7 @@
 
     <!-- Palco Principal -->
     <main class="palco-principal" id="conteudo-principal" tabindex="-1">
-      <!-- Aba 1: Estúdio -->
+      <!-- Aba 1: Estúdio (Foco operacional ao vivo + atalhos rápidos) -->
       <section class="tab-content active" role="tabpanel" id="tab-studio" aria-labelledby="aba-btn-estudio">
         <div class="cabecalho-pagina">
           <div>
@@ -166,136 +167,25 @@
           </div>
         </div>
 
-        <!-- Aparência: 5 estilos de ondas e 3 estilos de toast com prévia visual -->
-        <div class="painel-secao">
-          <div class="secao-cabecalho">
-            <h3>Estilo das ondas</h3>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-overlay-tela">Prévia na tela</button>
-          </div>
-          <div class="galeria-estilos-onda" id="seletor-estilo-overlay">
-            <button type="button" class="cartao-estilo-onda ativo" data-estilo="ondas_fluida" aria-pressed="true">
-              <canvas class="preview-onda-canvas" data-estilo="ondas_fluida" width="180" height="58" aria-hidden="true"></canvas>
-              <div class="cartao-estilo-info">
-                <strong>Ondas separadas</strong>
-                <span>Grave, médio e agudo independentes</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-onda" data-estilo="barras_wave" aria-pressed="false">
-              <canvas class="preview-onda-canvas" data-estilo="barras_wave" width="180" height="58" aria-hidden="true"></canvas>
-              <div class="cartao-estilo-info">
-                <strong>Barras em wave</strong>
-                <span>Onda fluida modulada pela voz</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-onda" data-estilo="sanfona_fft" aria-pressed="false">
-              <canvas class="preview-onda-canvas" data-estilo="sanfona_fft" width="180" height="58" aria-hidden="true"></canvas>
-              <div class="cartao-estilo-info">
-                <strong>Sanfona lateral</strong>
-                <span>25 barras abrindo para os lados</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-onda" data-estilo="gemini_barras" aria-pressed="false">
-              <canvas class="preview-onda-canvas" data-estilo="gemini_barras" width="180" height="58" aria-hidden="true"></canvas>
-              <div class="cartao-estilo-info">
-                <strong>Gemini minimal</strong>
-                <span>13 barras brancas em arco</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-onda" data-estilo="capsula_superwhisper" aria-pressed="false">
-              <canvas class="preview-onda-canvas" data-estilo="capsula_superwhisper" width="180" height="58" aria-hidden="true"></canvas>
-              <div class="cartao-estilo-info">
-                <strong>Cápsula clássica</strong>
-                <span>Fundo escuro com LED e barras</span>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <div class="painel-secao">
-          <div class="secao-cabecalho">
-            <div>
-              <h3>Toasts, progresso &amp; recuperação</h3>
-              <p class="secao-dica">Background preenche em semáforo: 0–30% verde · 30–70% amarelo · 70–100% vermelho · volta na gaveta (sem explosão).</p>
+        <!-- Resumo Rápido de Aparência & Animações no Estúdio (leva direto às Preferências) -->
+        <div class="painel-secao resumo-visual-estudio" id="resumo-visual-estudio">
+          <div class="resumo-visual-conteudo">
+            <div class="resumo-visual-icone" id="resumo-estudio-animacao-icone" aria-hidden="true">
+              <img src="/assets/animacoes/svg/raio.svg" alt="" width="44" height="44">
             </div>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-testar-toasts-tela">Testar 5 toasts + barra % na tela</button>
-          </div>
-          <div class="galeria-estilos-toast" id="seletor-estilo-toast">
-            <button type="button" class="cartao-estilo-toast ativo" data-toast-estilo="escadinha_gaveta" aria-pressed="true">
-              <div class="preview-toast-palco palco-escadinha" aria-hidden="true">
-                <div class="mini-toast mini-t1 mini-prog-verde"><i class="dot-g"></i><span>Parte 1/5</span><em>18%</em></div>
-                <div class="mini-toast mini-t2 mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/5</span><em>54%</em></div>
-                <div class="mini-toast mini-t3 mini-prog-vermelho"><i class="dot-r"></i><span>Parte 3/5</span><em>86%</em></div>
+            <div class="resumo-visual-texto">
+              <span class="resumo-visual-kicker">Animação de inserção &amp; visual ativo</span>
+              <strong id="resumo-estudio-animacao-nome">Raio Elétrico</strong>
+              <p class="secao-dica" id="resumo-estudio-animacao-detalhe">Dispara no instante exato da colagem apontando para o cursor.</p>
+              <div class="resumo-visual-pilulas">
+                <span class="badge badge-neutral" id="resumo-estudio-onda-ativa">Ondas: Ondas separadas</span>
+                <span class="badge badge-neutral" id="resumo-estudio-toast-ativo">Toast: Prédio em gaveta</span>
               </div>
-              <div class="cartao-estilo-info">
-                <strong>Prédio em gaveta</strong>
-                <span>Desliza da direita, empilha e volta à gaveta</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-toast" data-toast-estilo="compacto_minimal" aria-pressed="false">
-              <div class="preview-toast-palco palco-compacto" aria-hidden="true">
-                <div class="mini-toast mini-pill mini-prog-verde"><i class="dot-g"></i><span>Parte 1/3</span><em>22%</em></div>
-                <div class="mini-toast mini-pill mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/3</span><em>60%</em></div>
-              </div>
-              <div class="cartao-estilo-info">
-                <strong>Pílulas compactas</strong>
-                <span>Mais fino e discreto, também empilhado</span>
-              </div>
-            </button>
-            <button type="button" class="cartao-estilo-toast" data-toast-estilo="unico_classico" aria-pressed="false">
-              <div class="preview-toast-palco palco-unico" aria-hidden="true">
-                <div class="mini-toast mini-t1 mini-prog-vermelho"><i class="dot-r"></i><span>Copiar · 10s</span><em>76%</em></div>
-              </div>
-              <div class="cartao-estilo-info">
-                <strong>Toast único</strong>
-                <span>Apenas 1 notificação por vez</span>
-              </div>
-            </button>
-          </div>
-
-          <div class="form-row-3 controles-rapidos-toast">
-            <div class="form-group">
-              <label for="rapido-formato-recuperacao">Recuperação pós-fala (30s / 60s)</label>
-              <select id="rapido-formato-recuperacao" class="form-select">
-                <option value="toast">Somente Toast com barra %</option>
-                <option value="bolha">Bolha circular clássica</option>
-                <option value="ambos">Toast + Bolha juntos</option>
-                <option value="desativada">Desativada</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="rapido-modo-toasts-fatias">Toasts por parte/fatia</label>
-              <select id="rapido-modo-toasts-fatias" class="form-select">
-                <option value="individual">Individual (5 partes = 5 toasts)</option>
-                <option value="agrupado">Agrupado (1 toast atualizado)</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="rapido-tema-progresso-toast">Cor da barra de progresso</label>
-              <select id="rapido-tema-progresso-toast" class="form-select">
-                <option value="semaforo">Semáforo (Verde → Amarelo → Vermelho)</option>
-                <option value="neutro">Neutro (Branco translúcido)</option>
-              </select>
             </div>
           </div>
-        </div>
-
-        <!-- Galeria de Animações de Inserção no Cursor (Raio + Personagens) -->
-        <div class="painel-secao" id="secao-animacoes-insercao">
-          <div class="secao-cabecalho">
-            <div>
-              <h3>Animação de inserção no cursor</h3>
-              <p class="secao-dica">Dispara no instante exato da colagem (com o toast ainda na tela), apontando diretamente para o campo de texto.</p>
-            </div>
-            <div class="acoes-cabecalho">
-              <select id="select-intensidade-animacao" class="form-select form-select-compacto" aria-label="Intensidade da animação de inserção">
-                <option value="sutil">Intensidade: Sutil</option>
-                <option value="normal">Intensidade: Normal</option>
-              </select>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-testar-animacao-insercao">Testar no input</button>
-            </div>
-          </div>
-          <div class="galeria-animacoes-insercao" id="galeria-animacoes-insercao" role="group" aria-label="Escolher personagem da animação de inserção">
-            <p class="descricao-pagina">Carregando galeria de animações...</p>
+          <div class="acoes-cabecalho">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-estudio-testar-animacao">⚡ Testar no cursor</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-abrir-galeria-animacoes">✨ Escolher animação (15 estilos)</button>
           </div>
         </div>
 
@@ -304,7 +194,7 @@
           <div class="secao-cabecalho">
             <div>
               <label for="toggle-streaming-rapido" class="translation-title">Streaming por fatias em tempo real</label>
-              <p class="translation-subtitle" id="descricao-streaming-rapido">Arraste o slider de 30s a 5 min. Abaixo de 30s desliga automaticamente; ao religar, volta para 1 minuto.</p>
+              <p class="translation-subtitle" id="descricao-streaming-rapido">Arraste o slider de 30s a 5 min ou clique numa marca. Abaixo de 30s desliga automaticamente; ao religar, volta para 1 minuto.</p>
             </div>
             <div class="translation-switch-wrapper">
               <span class="switch-status-text" id="streaming-status-text">Ativado</span>
@@ -330,47 +220,14 @@
               value="60"
               aria-valuetext="1 minuto (60 segundos)"
             >
-            <div class="slider-fatias-marcas" aria-hidden="true">
-              <span>Desligado</span>
-              <span>30s</span>
-              <span>1 min</span>
-              <span>2 min</span>
-              <span>3 min</span>
-              <span>5 min</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Cascata resumida no estúdio -->
-        <div class="painel-secao">
-          <div class="secao-cabecalho">
-            <h3>Cascata anti-perda</h3>
-            <span class="secao-dica" id="resumo-fatias-label">Fatias de 30s (±1s overlap) · 3 tentativas por motor</span>
-          </div>
-          <div class="cascata-grade" id="grade-cascata-estudio">
-            <div class="motor-card" id="motor-card-groq">
-              <div class="motor-topo">
-                <span class="motor-nivel">Nível 1</span>
-                <span class="badge badge-neutral" id="motor-badge-groq">Verificando</span>
-              </div>
-              <strong>Groq Cloud</strong>
-              <p id="motor-detalhe-groq">whisper-large-v3-turbo</p>
-            </div>
-            <div class="motor-card" id="motor-card-apple_speech">
-              <div class="motor-topo">
-                <span class="motor-nivel">Nível 2</span>
-                <span class="badge badge-neutral" id="motor-badge-apple_speech">Verificando</span>
-              </div>
-              <strong>Apple Speech Nativo</strong>
-              <p id="motor-detalhe-apple_speech">Offline no macOS (pt-BR)</p>
-            </div>
-            <div class="motor-card" id="motor-card-whisper_local">
-              <div class="motor-topo">
-                <span class="motor-nivel">Nível 3</span>
-                <span class="badge badge-neutral" id="motor-badge-whisper_local">Verificando</span>
-              </div>
-              <strong>whisper.cpp Local</strong>
-              <p id="motor-detalhe-whisper_local">small-q5_1 → base → tiny</p>
+            <div class="slider-fatias-marcas-proporcionais" id="marcas-slider-fatia" aria-label="Atalhos de duração das fatias">
+              <button type="button" class="marca-slider-fatia marca-inicio" data-segundos="0" style="--pos-marca: 0%;">Off</button>
+              <button type="button" class="marca-slider-fatia" data-segundos="30" style="--pos-marca: 10%;">30s</button>
+              <button type="button" class="marca-slider-fatia" data-segundos="60" style="--pos-marca: 20%;">1 min</button>
+              <button type="button" class="marca-slider-fatia" data-segundos="120" style="--pos-marca: 40%;">2 min</button>
+              <button type="button" class="marca-slider-fatia" data-segundos="180" style="--pos-marca: 60%;">3 min</button>
+              <button type="button" class="marca-slider-fatia" data-segundos="240" style="--pos-marca: 80%;">4 min</button>
+              <button type="button" class="marca-slider-fatia marca-fim" data-segundos="300" style="--pos-marca: 100%;">5 min</button>
             </div>
           </div>
         </div>
@@ -416,28 +273,28 @@
             <button type="button" class="tone-card active" data-tone="verbatim" aria-pressed="true">
               <div class="tone-card-top">
                 <span class="tone-title">Verbatim</span>
-                <span class="tone-check">Ativo</span>
+                <span class="tone-check">✓ Ativo</span>
               </div>
               <p class="tone-desc">Mantém palavras exatas sem filtro, apenas pontuando.</p>
             </button>
             <button type="button" class="tone-card" data-tone="colloquial" aria-pressed="false">
               <div class="tone-card-top">
                 <span class="tone-title">Coloquial</span>
-                <span class="tone-check">Ativo</span>
+                <span class="tone-check">✓ Ativo</span>
               </div>
               <p class="tone-desc">Fluido e espontâneo para mensagens rápidas.</p>
             </button>
             <button type="button" class="tone-card" data-tone="semiformal" aria-pressed="false">
               <div class="tone-card-top">
                 <span class="tone-title">Semiformal</span>
-                <span class="tone-check">Ativo</span>
+                <span class="tone-check">✓ Ativo</span>
               </div>
               <p class="tone-desc">Claro e objetivo para trabalho, PRs e e-mails.</p>
             </button>
             <button type="button" class="tone-card" data-tone="formal" aria-pressed="false">
               <div class="tone-card-top">
                 <span class="tone-title">Formal</span>
-                <span class="tone-check">Ativo</span>
+                <span class="tone-check">✓ Ativo</span>
               </div>
               <p class="tone-desc">Registro polido para documentos e relatórios.</p>
             </button>
@@ -458,6 +315,43 @@
             </label>
           </div>
         </div>
+
+        <!-- Cascata resumida no estúdio -->
+        <div class="painel-secao">
+          <div class="secao-cabecalho">
+            <div>
+              <h3>Cascata anti-perda</h3>
+              <p class="secao-dica" id="resumo-fatias-label">Fatias de 1 min (±1s overlap) · 3 tentativas por motor</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-ir-chaves-byok">Gerenciar chaves BYOK →</button>
+          </div>
+          <div class="cascata-grade" id="grade-cascata-estudio">
+            <div class="motor-card" id="motor-card-groq">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 1</span>
+                <span class="badge badge-neutral" id="motor-badge-groq">Verificando</span>
+              </div>
+              <strong>Groq Cloud</strong>
+              <p id="motor-detalhe-groq">whisper-large-v3-turbo</p>
+            </div>
+            <div class="motor-card" id="motor-card-apple_speech">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 2</span>
+                <span class="badge badge-neutral" id="motor-badge-apple_speech">Verificando</span>
+              </div>
+              <strong>Apple Speech Nativo</strong>
+              <p id="motor-detalhe-apple_speech">Offline no macOS (pt-BR)</p>
+            </div>
+            <div class="motor-card" id="motor-card-whisper_local">
+              <div class="motor-topo">
+                <span class="motor-nivel">Nível 3</span>
+                <span class="badge badge-neutral" id="motor-badge-whisper_local">Verificando</span>
+              </div>
+              <strong>whisper.cpp Local</strong>
+              <p id="motor-detalhe-whisper_local">small-q5_1 → base → tiny</p>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- Aba 2: Histórico -->
@@ -469,24 +363,26 @@
           </div>
         </div>
 
-        <div class="history-toolbar">
-          <div class="search-box">
-            <label for="history-search-input" class="visualmente-oculto">Buscar transcrições no histórico</label>
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            <input type="search" id="history-search-input" name="busca_historico" placeholder="Buscar por trecho falado ou aplicativo...">
-          </div>
+        <search aria-label="Buscar e filtrar histórico">
+          <div class="history-toolbar">
+            <div class="search-box">
+              <label for="history-search-input" class="visualmente-oculto">Buscar transcrições no histórico</label>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="search" id="history-search-input" name="busca_historico" placeholder="Buscar por trecho falado ou aplicativo..." autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
 
-          <div class="filter-pills" role="group" aria-label="Filtrar histórico por status">
-            <button type="button" class="filter-pill active" data-filter="all">Todos</button>
-            <button type="button" class="filter-pill" data-filter="sent">Enviados</button>
-            <button type="button" class="filter-pill" data-filter="written_not_sent">Não enviados</button>
-            <button type="button" class="filter-pill" data-filter="cancelled">Cancelados</button>
-            <button type="button" class="filter-pill" data-filter="partial">Recuperados</button>
-            <button type="button" class="filter-pill" data-filter="error">Erros</button>
+            <div class="filter-pills" role="group" aria-label="Filtrar histórico por status">
+              <button type="button" class="filter-pill active" data-filter="all">Todos</button>
+              <button type="button" class="filter-pill" data-filter="sent">Enviados</button>
+              <button type="button" class="filter-pill" data-filter="written_not_sent">Não enviados</button>
+              <button type="button" class="filter-pill" data-filter="cancelled">Cancelados</button>
+              <button type="button" class="filter-pill" data-filter="partial">Recuperados</button>
+              <button type="button" class="filter-pill" data-filter="error">Erros</button>
+            </div>
           </div>
-        </div>
+        </search>
 
         <div class="history-list" id="history-list-container">
           <div class="loading-state">
@@ -583,33 +479,36 @@
             </div>
             <div class="form-group">
               <label for="decisao-modelo-primario">Modelo primário</label>
-              <input type="text" id="decisao-modelo-primario" class="form-input" value="gemini-decision-2" autocomplete="off">
+              <input type="text" id="decisao-modelo-primario" class="form-input" value="gemini-decision-2" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
             </div>
             <div class="form-group">
               <label for="decisao-modelo-secundario">Degrau opcional (antes do Laya)</label>
-              <input type="text" id="decisao-modelo-secundario" class="form-input" placeholder="Ex.: gemini-decision-1 (opcional)" autocomplete="off">
+              <input type="text" id="decisao-modelo-secundario" class="form-input" placeholder="Ex.: gemini-decision-1 (opcional)" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
             </div>
           </div>
 
           <div class="form-row">
             <div class="form-group">
               <label for="decisao-url-customizada">URL compatível opcional (vazio = Google Gemini Decisions)</label>
-              <input type="url" id="decisao-url-customizada" class="form-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" autocomplete="off">
+              <input type="url" id="decisao-url-customizada" class="form-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
             </div>
             <div class="form-group">
               <label for="decisao-nova-chave">Chave API Decision (salva em cofre local chmod 0600)</label>
               <div class="linha-input-com-botao">
-                <input type="password" id="decisao-nova-chave" class="form-input" placeholder="Cole nova chave para atualizar o cofre..." autocomplete="off">
+                <input type="password" id="decisao-nova-chave" class="form-input" placeholder="Cole nova chave para atualizar o cofre..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
                 <button type="button" class="btn btn-outline btn-sm" id="btn-salvar-chave-decision">Salvar chave</button>
               </div>
             </div>
           </div>
 
           <div class="byok-toggles-linha">
-            <label class="byok-check-inline" for="decisao-multimodal-audio">
-              <input type="checkbox" id="decisao-multimodal-audio">
-              <span>Modo avançado multimodal de áudio (opcional)</span>
-            </label>
+            <div class="linha-alternador-inline">
+              <label class="switch" for="decisao-multimodal-audio">
+                <input type="checkbox" id="decisao-multimodal-audio">
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+              <label class="byok-check-texto" for="decisao-multimodal-audio">Modo avançado multimodal de áudio (opcional)</label>
+            </div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-regras-decision">Salvar verificador</button>
           </div>
         </div>
@@ -651,7 +550,7 @@
           <div class="form-row-3">
             <div class="form-group">
               <label for="byok-degraus-molho">Escada de molho (minutos)</label>
-              <input type="text" id="byok-degraus-molho" class="form-input" value="5, 10, 120, 720" placeholder="5, 10, 120, 720">
+              <input type="text" id="byok-degraus-molho" class="form-input" value="5, 10, 120, 720" placeholder="5, 10, 120, 720" autocorrect="off" autocapitalize="none" spellcheck="false">
             </div>
             <div class="form-group">
               <label for="byok-dias-alerta">Alertar falha persistente após (dias)</label>
@@ -664,15 +563,23 @@
           </div>
 
           <div class="byok-toggles-linha">
-            <label class="byok-check-inline" for="byok-molho-429">
-              <input type="checkbox" id="byok-molho-429" checked>
-              <span>Colocar de molho imediato ao bater cota (HTTP 429)</span>
-            </label>
-            <label class="byok-check-inline" for="byok-local-emergencia">
-              <input type="checkbox" id="byok-local-emergencia" checked>
-              <span>Usar Whisper local somente em emergência (após esgotar todas as chaves Groq)</span>
-            </label>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-salvar-regras-byok">Salvar regras BYOK</button>
+            <div class="byok-toggles-grupo">
+              <div class="linha-alternador-inline">
+                <label class="switch" for="byok-molho-429">
+                  <input type="checkbox" id="byok-molho-429" checked>
+                  <span class="slider" aria-hidden="true"></span>
+                </label>
+                <label class="byok-check-texto" for="byok-molho-429">Colocar de molho imediato ao bater cota (HTTP 429)</label>
+              </div>
+              <div class="linha-alternador-inline">
+                <label class="switch" for="byok-local-emergencia">
+                  <input type="checkbox" id="byok-local-emergencia" checked>
+                  <span class="slider" aria-hidden="true"></span>
+                </label>
+                <label class="byok-check-texto" for="byok-local-emergencia">Usar Whisper local somente em emergência (após esgotar todas as chaves Groq)</label>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-regras-byok">Salvar regras BYOK</button>
           </div>
 
           <!-- Formulário expansível de cadastro individual / lote -->
@@ -684,21 +591,26 @@
               </div>
               <div class="form-group">
                 <label for="nova-chave-api">Chave API Groq (salva apenas localmente em chmod 0600)</label>
-                <input type="password" id="nova-chave-api" class="form-input" placeholder="gsk_..." autocomplete="off">
+                <input type="password" id="nova-chave-api" class="form-input" placeholder="gsk_..." autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
               </div>
             </div>
-            <div class="acoes-cabecalho">
-              <label class="byok-check-inline" for="nova-chave-testar">
-                <input type="checkbox" id="nova-chave-testar" checked>
-                <span>Testar chave ao salvar</span>
-              </label>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-confirmar-nova-chave">Salvar chave no cofre</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-fechar-form-chave">Fechar</button>
+            <div class="byok-toggles-linha">
+              <div class="linha-alternador-inline">
+                <label class="switch" for="nova-chave-testar">
+                  <input type="checkbox" id="nova-chave-testar" checked>
+                  <span class="slider" aria-hidden="true"></span>
+                </label>
+                <label class="byok-check-texto" for="nova-chave-testar">Testar chave ao salvar</label>
+              </div>
+              <div class="acoes-cabecalho">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-confirmar-nova-chave">Salvar chave no cofre</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-fechar-form-chave">Fechar</button>
+              </div>
             </div>
 
             <div class="byok-lote-bloco">
               <label for="lote-chaves-texto">Ou importe várias chaves em lote (uma por linha ou <code>Apelido=gsk_...</code>)</label>
-              <textarea id="lote-chaves-texto" class="form-input" rows="3" placeholder="Conta Reserva 1=gsk_...&#10;Conta Reserva 2=gsk_..."></textarea>
+              <textarea id="lote-chaves-texto" class="form-input" rows="3" placeholder="Conta Reserva 1=gsk_...&#10;Conta Reserva 2=gsk_..." autocorrect="off" autocapitalize="none" spellcheck="false"></textarea>
               <div>
                 <button type="button" class="btn btn-outline btn-sm" id="btn-importar-lote-chaves">Importar lote</button>
               </div>
@@ -736,29 +648,31 @@
             </div>
           </div>
 
-          <div class="form-row-3 logs-filtros-linha">
-            <div class="form-group">
-              <label for="logs-filtro-nivel">Nível</label>
-              <select id="logs-filtro-nivel" class="form-select">
-                <option value="TODOS">Todos os níveis</option>
-                <option value="ERROR">Erros (ERROR)</option>
-                <option value="WARNING">Avisos (WARNING)</option>
-                <option value="INFO">Informações (INFO)</option>
-              </select>
+          <search aria-label="Filtrar logs do aplicativo">
+            <div class="form-row-3 logs-filtros-linha">
+              <div class="form-group">
+                <label for="logs-filtro-nivel">Nível</label>
+                <select id="logs-filtro-nivel" class="form-select">
+                  <option value="TODOS">Todos os níveis</option>
+                  <option value="ERROR">Erros (ERROR)</option>
+                  <option value="WARNING">Avisos (WARNING)</option>
+                  <option value="INFO">Informações (INFO)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="logs-filtro-busca">Filtrar texto ou módulo</label>
+                <input type="search" id="logs-filtro-busca" class="form-input" placeholder="Ex.: groq_stt, streaming, toast..." autocorrect="off" autocapitalize="none" spellcheck="false">
+              </div>
+              <div class="form-group">
+                <label for="logs-filtro-limite">Quantidade</label>
+                <select id="logs-filtro-limite" class="form-select">
+                  <option value="100">Últimas 100 linhas</option>
+                  <option value="250" selected>Últimas 250 linhas</option>
+                  <option value="500">Últimas 500 linhas</option>
+                </select>
+              </div>
             </div>
-            <div class="form-group">
-              <label for="logs-filtro-busca">Filtrar texto ou módulo</label>
-              <input type="search" id="logs-filtro-busca" class="form-input" placeholder="Ex.: groq_stt, streaming, toast...">
-            </div>
-            <div class="form-group">
-              <label for="logs-filtro-limite">Quantidade</label>
-              <select id="logs-filtro-limite" class="form-select">
-                <option value="100">Últimas 100 linhas</option>
-                <option value="250" selected>Últimas 250 linhas</option>
-                <option value="500">Últimas 500 linhas</option>
-              </select>
-            </div>
-          </div>
+          </search>
 
           <div class="console-logs" id="console-logs-app" role="region" aria-label="Console de logs do aplicativo" tabindex="0">
             <p class="descricao-pagina">Clique em "Atualizar logs" ou abra esta aba para carregar os eventos.</p>
@@ -766,145 +680,170 @@
         </div>
       </section>
 
-      <!-- Aba 4: Preferências -->
+      <!-- Aba 4: Preferências (Animações no Cursor, Aparência Visual e Ajustes Avançados) -->
       <section class="tab-content" role="tabpanel" id="tab-settings" aria-labelledby="aba-btn-ajustes" hidden>
         <div class="cabecalho-pagina">
           <div>
-            <h2>Preferências</h2>
-            <p class="descricao-pagina">Ajuste fatiamento, tempos dobrados, contingência local, notificações e auto-recuperação.</p>
+            <h2>Preferências &amp; Animações</h2>
+            <p class="descricao-pagina">Escolha a animação de inserção no cursor, estilo das ondas, toasts e ajuste fatiamento, recuperação e modelos.</p>
           </div>
         </div>
 
-        <form class="settings-form" id="form-configuracoes" action="/settings" method="POST">
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Acionamento do atalho</legend>
-            <div class="opcoes-radio-modo">
-              <label class="opcao-radio-card" for="radio-modo-hibrido">
-                <input type="radio" id="radio-modo-hibrido" name="modo_acionamento" value="hibrido" checked>
-                <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Híbrido (segurar ou toque rápido)</span>
-                  <span class="opcao-radio-sub">Segurar ≥ 0.35s envia ao soltar; toque curto trava ligado.</span>
+        <!-- Navegação rápida por categoria dentro de Preferências -->
+        <nav class="atalhos-preferencias" aria-label="Categorias de preferências">
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-animacoes-insercao">✨ Animações no Cursor (15)</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-aparencia-ondas-toasts">🌊 Ondas &amp; Toasts</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-pref-acionamento">🎯 Acionamento</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-pref-fatias">⚡ Fatias &amp; Streaming</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-pref-notificacoes">🔔 Recuperação Pós-Fala</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-pref-foco">⌨️ Foco &amp; Sistema</button>
+          <button type="button" class="pilula-secao-pref" data-alvo-secao="secao-pref-modelos">🌐 Atalho &amp; Modelos</button>
+          <button type="button" class="pilula-secao-pref pilula-link-externo" id="btn-pref-ir-chaves-byok">🔑 Chaves BYOK &amp; Decision 2 →</button>
+        </nav>
+
+        <!-- Seção 1: Galeria Completa de Animações de Inserção no Cursor (15 personagens + Aleatório + Desativado) -->
+        <section class="painel-secao" id="secao-animacoes-insercao" aria-labelledby="titulo-secao-animacoes">
+          <div class="secao-cabecalho">
+            <div>
+              <h3 id="titulo-secao-animacoes">Animação de inserção no cursor</h3>
+              <p class="secao-dica">Dispara no instante exato da colagem (com o toast ainda na tela), apontando diretamente para o campo de texto ativo.</p>
+            </div>
+            <div class="acoes-cabecalho">
+              <label for="select-intensidade-animacao" class="visualmente-oculto">Intensidade da animação de inserção</label>
+              <select id="select-intensidade-animacao" class="form-select form-select-compacto">
+                <option value="sutil">Intensidade: Sutil</option>
+                <option value="normal">Intensidade: Normal</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-testar-animacao-insercao">⚡ Testar no cursor</button>
+            </div>
+          </div>
+
+          <!-- Palco de Destaque do Personagem Ativo -->
+          <div class="destaque-animacao-ativa" id="destaque-animacao-ativa">
+            <div class="destaque-animacao-icone" id="icone-destaque-animacao" aria-hidden="true">
+              <img src="/assets/animacoes/svg/raio.svg" alt="" width="60" height="60">
+            </div>
+            <div class="destaque-animacao-info">
+              <div class="destaque-animacao-topo">
+                <strong id="titulo-destaque-animacao">Raio Elétrico</strong>
+                <span class="badge badge-info-ciano" id="arquetipo-destaque-animacao">⚡ Raio Elétrico</span>
+              </div>
+              <p class="secao-dica" id="descricao-destaque-animacao">Pré-trovoada no canto direito e raio curvo até o cursor.</p>
+            </div>
+          </div>
+
+          <!-- Filtros por Categoria / Arquétipo -->
+          <div class="filter-pills" id="filtros-galeria-animacoes" role="group" aria-label="Filtrar animações por estilo">
+            <button type="button" class="filter-pill active" data-categoria-animacao="todos">Todas (17)</button>
+            <button type="button" class="filter-pill" data-categoria-animacao="energia_magia">⚡ Energia &amp; Magia</button>
+            <button type="button" class="filter-pill" data-categoria-animacao="portal_redemoinho">🌀 Portal Redemoinho</button>
+            <button type="button" class="filter-pill" data-categoria-animacao="arremesso_impacto">🔨 Arremesso &amp; Colisão</button>
+            <button type="button" class="filter-pill" data-categoria-animacao="controle">🎲 Sorteio &amp; Off</button>
+          </div>
+
+          <div class="galeria-animacoes-insercao" id="galeria-animacoes-insercao" role="group" aria-label="Escolher personagem da animação de inserção">
+            <p class="descricao-pagina">Carregando galeria de animações...</p>
+          </div>
+        </section>
+
+        <!-- Seção 2: Aparência Visual (5 Estilos de Ondas + 3 Estilos de Toast) -->
+        <section class="painel-secao" id="secao-aparencia-ondas-toasts" aria-labelledby="titulo-secao-aparencia">
+          <div class="secao-cabecalho">
+            <div>
+              <h3 id="titulo-secao-aparencia">Estilo das ondas &amp; toasts na tela</h3>
+              <p class="secao-dica">Alterações salvam imediatamente e sincronizam com a barra de menus do macOS.</p>
+            </div>
+          </div>
+
+          <div class="subsecao-aparencia">
+            <div class="secao-cabecalho">
+              <h4>Estilo das ondas do overlay (5 estilos)</h4>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-testar-overlay-tela">Prévia na tela</button>
+            </div>
+            <div class="galeria-estilos-onda" id="seletor-estilo-overlay">
+              <button type="button" class="cartao-estilo-onda ativo" data-estilo="ondas_fluida" aria-pressed="true">
+                <canvas class="preview-onda-canvas" data-estilo="ondas_fluida" width="180" height="58" aria-hidden="true"></canvas>
+                <div class="cartao-estilo-info">
+                  <strong>Ondas separadas</strong>
+                  <span>Grave, médio e agudo independentes</span>
                 </div>
-              </label>
-              <label class="opcao-radio-card" for="radio-modo-segurar">
-                <input type="radio" id="radio-modo-segurar" name="modo_acionamento" value="segurar">
-                <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Segurar para falar</span>
-                  <span class="opcao-radio-sub">Encerra sempre assim que soltar a tecla.</span>
+              </button>
+              <button type="button" class="cartao-estilo-onda" data-estilo="barras_wave" aria-pressed="false">
+                <canvas class="preview-onda-canvas" data-estilo="barras_wave" width="180" height="58" aria-hidden="true"></canvas>
+                <div class="cartao-estilo-info">
+                  <strong>Barras em wave</strong>
+                  <span>Onda fluida modulada pela voz</span>
                 </div>
-              </label>
-              <label class="opcao-radio-card" for="radio-modo-alternar">
-                <input type="radio" id="radio-modo-alternar" name="modo_acionamento" value="alternar">
-                <div class="opcao-radio-texto">
-                  <span class="opcao-radio-titulo">Toque para alternar</span>
-                  <span class="opcao-radio-sub">1º toque inicia; 2º toque encerra e envia.</span>
+              </button>
+              <button type="button" class="cartao-estilo-onda" data-estilo="sanfona_fft" aria-pressed="false">
+                <canvas class="preview-onda-canvas" data-estilo="sanfona_fft" width="180" height="58" aria-hidden="true"></canvas>
+                <div class="cartao-estilo-info">
+                  <strong>Sanfona lateral</strong>
+                  <span>25 barras abrindo para os lados</span>
                 </div>
-              </label>
-            </div>
-          </fieldset>
-
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Fatias, streaming progressivo e tempos</legend>
-
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="setting-chunk-start">Iniciar fatias aos (seg)</label>
-                <input type="number" id="setting-chunk-start" name="chunk_start_seconds" class="form-input" min="5" max="300" step="5" value="60">
-              </div>
-              <div class="form-group">
-                <label for="setting-chunk-seconds">Duração de cada fatia (seg)</label>
-                <input type="number" id="setting-chunk-seconds" name="chunk_seconds" class="form-input" min="5" max="300" step="5" value="60">
-              </div>
-              <div class="form-group">
-                <label for="setting-chunk-overlap">Sobreposição ± (seg)</label>
-                <input type="number" id="setting-chunk-overlap" name="chunk_overlap_seconds" class="form-input" min="0" max="5" step="0.5" value="1">
-              </div>
-            </div>
-
-            <div class="form-row">
-              <div class="setting-item">
-                <div class="setting-text">
-                  <label class="setting-label" for="setting-smart-pause-split">Corte inteligente na pausa entre palavras (VAD)</label>
-                  <p class="setting-hint">Procura uma pausa natural antes do corte da fatia para não cortar nenhuma palavra ao meio (mantém overlap de 1s como segurança).</p>
+              </button>
+              <button type="button" class="cartao-estilo-onda" data-estilo="gemini_barras" aria-pressed="false">
+                <canvas class="preview-onda-canvas" data-estilo="gemini_barras" width="180" height="58" aria-hidden="true"></canvas>
+                <div class="cartao-estilo-info">
+                  <strong>Gemini minimal</strong>
+                  <span>13 barras brancas em arco</span>
                 </div>
-                <label class="switch" for="setting-smart-pause-split">
-                  <input type="checkbox" id="setting-smart-pause-split" name="smart_pause_split_enabled" checked>
-                  <span class="slider" aria-hidden="true"></span>
-                </label>
+              </button>
+              <button type="button" class="cartao-estilo-onda" data-estilo="capsula_superwhisper" aria-pressed="false">
+                <canvas class="preview-onda-canvas" data-estilo="capsula_superwhisper" width="180" height="58" aria-hidden="true"></canvas>
+                <div class="cartao-estilo-info">
+                  <strong>Cápsula clássica</strong>
+                  <span>Fundo escuro com LED e barras</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="subsecao-aparencia">
+            <div class="secao-cabecalho">
+              <div>
+                <h4>Toasts, progresso &amp; recuperação</h4>
+                <p class="secao-dica">Background preenche em semáforo: 0–30% verde · 30–70% amarelo · 70–100% vermelho · volta na gaveta (sem explosão).</p>
               </div>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-testar-toasts-tela">Testar 5 toasts + barra % na tela</button>
+            </div>
+            <div class="galeria-estilos-toast" id="seletor-estilo-toast">
+              <button type="button" class="cartao-estilo-toast ativo" data-toast-estilo="escadinha_gaveta" aria-pressed="true">
+                <div class="preview-toast-palco palco-escadinha" aria-hidden="true">
+                  <div class="mini-toast mini-t1 mini-prog-verde"><i class="dot-g"></i><span>Parte 1/5</span><em>18%</em></div>
+                  <div class="mini-toast mini-t2 mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/5</span><em>54%</em></div>
+                  <div class="mini-toast mini-t3 mini-prog-vermelho"><i class="dot-r"></i><span>Parte 3/5</span><em>86%</em></div>
+                </div>
+                <div class="cartao-estilo-info">
+                  <strong>Prédio em gaveta</strong>
+                  <span>Desliza da direita, empilha e volta à gaveta</span>
+                </div>
+              </button>
+              <button type="button" class="cartao-estilo-toast" data-toast-estilo="compacto_minimal" aria-pressed="false">
+                <div class="preview-toast-palco palco-compacto" aria-hidden="true">
+                  <div class="mini-toast mini-pill mini-prog-verde"><i class="dot-g"></i><span>Parte 1/3</span><em>22%</em></div>
+                  <div class="mini-toast mini-pill mini-prog-amarelo"><i class="dot-w"></i><span>Parte 2/3</span><em>60%</em></div>
+                </div>
+                <div class="cartao-estilo-info">
+                  <strong>Pílulas compactas</strong>
+                  <span>Mais fino e discreto, também empilhado</span>
+                </div>
+              </button>
+              <button type="button" class="cartao-estilo-toast" data-toast-estilo="unico_classico" aria-pressed="false">
+                <div class="preview-toast-palco palco-unico" aria-hidden="true">
+                  <div class="mini-toast mini-t1 mini-prog-vermelho"><i class="dot-r"></i><span>Copiar · 10s</span><em>76%</em></div>
+                </div>
+                <div class="cartao-estilo-info">
+                  <strong>Toast único</strong>
+                  <span>Apenas 1 notificação por vez</span>
+                </div>
+              </button>
+            </div>
+
+            <div class="form-row-3 controles-rapidos-toast">
               <div class="form-group">
-                <label for="setting-smart-pause-window">Janela de busca da pausa antes do corte (seg)</label>
-                <input type="number" id="setting-smart-pause-window" name="smart_pause_search_window_seconds" class="form-input" min="0" max="12" step="0.5" value="6">
-              </div>
-            </div>
-
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="setting-max-retries">Tentativas por motor local</label>
-                <input type="number" id="setting-max-retries" name="provider_max_retries" class="form-input" min="1" max="5" step="1" value="3">
-              </div>
-              <div class="form-group">
-                <label for="setting-silence-stop">Auto-parar silêncio (seg)</label>
-                <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input" min="10" max="1200" step="10" value="120">
-              </div>
-              <div class="form-group">
-                <label for="setting-auto-restart">Auto-reiniciar após erros</label>
-                <input type="number" id="setting-auto-restart" name="auto_restart_error_threshold" class="form-input" min="2" max="10" step="1" value="3">
-              </div>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-chunk-backup">Backup contínuo em fatias (OGG)</label>
-                <p class="setting-hint">Grava cada bloco em disco enquanto você fala para zero perda.</p>
-              </div>
-              <label class="switch" for="setting-chunk-backup">
-                <input type="checkbox" id="setting-chunk-backup" name="chunk_backup_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-progressive-transcription">Transcrever fatias enquanto fala (streaming)</label>
-                <p class="setting-hint">Assim que a primeira fatia fecha (ex.: 30s), já envia para o Groq sem esperar terminar a gravação.</p>
-              </div>
-              <label class="switch" for="setting-progressive-transcription">
-                <input type="checkbox" id="setting-progressive-transcription" name="progressive_transcription_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-progressive-insertion">Inserir texto no input a cada fatia concluída</label>
-                <p class="setting-hint">Joga progressivamente cada trecho deduplicado no campo focado; desligado, cola tudo junto ao parar.</p>
-              </div>
-              <label class="switch" for="setting-progressive-insertion">
-                <input type="checkbox" id="setting-progressive-insertion" name="progressive_insertion_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-progressive-rewrite">Aplicar pontuação/tom em cada fatia no streaming</label>
-                <p class="setting-hint">Usa timeout curto (12s) por fatia com fallback imediato para o texto bruto se necessário.</p>
-              </div>
-              <label class="switch" for="setting-progressive-rewrite">
-                <input type="checkbox" id="setting-progressive-rewrite" name="progressive_rewrite_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-          </fieldset>
-
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Notificações, toasts e recuperação pós-fala</legend>
-
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="setting-recovery-format">Formato da recuperação</label>
-                <select id="setting-recovery-format" name="recovery_notification_format" class="form-select">
+                <label for="rapido-formato-recuperacao">Recuperação pós-fala (30s / 60s)</label>
+                <select id="rapido-formato-recuperacao" class="form-select">
                   <option value="toast">Somente Toast com barra %</option>
                   <option value="bolha">Bolha circular clássica</option>
                   <option value="ambos">Toast + Bolha juntos</option>
@@ -912,234 +851,407 @@
                 </select>
               </div>
               <div class="form-group">
-                <label for="setting-recovery-mode">Quando exibir recuperação</label>
-                <select id="setting-recovery-mode" name="recovery_bubble_mode" class="form-select">
-                  <option value="sempre">Sempre após falar</option>
-                  <option value="somente_falha">Somente se falhar foco/inserção</option>
-                  <option value="desativada">Desativada</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="setting-recovery-click">Ação ao clicar</label>
-                <select id="setting-recovery-click" name="recovery_bubble_click_action" class="form-select">
-                  <option value="copiar">Copiar para Cmd+V</option>
-                  <option value="colar_com_atraso">Aguardar 2s e colar no cursor</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="setting-bubble-seconds">Cópia curta &lt;5 min (seg)</label>
-                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="5" max="300" step="5" value="30">
-              </div>
-              <div class="form-group">
-                <label for="setting-bubble-long-seconds">Cópia longa ≥5 min (seg)</label>
-                <input type="number" id="setting-bubble-long-seconds" name="recovery_bubble_long_seconds" class="form-input" min="10" max="600" step="5" value="60">
-              </div>
-              <div class="form-group">
-                <label for="setting-long-threshold-seconds">Limiar gravação longa (seg)</label>
-                <input type="number" id="setting-long-threshold-seconds" name="recovery_long_threshold_seconds" class="form-input" min="30" max="3600" step="30" value="300">
-              </div>
-            </div>
-
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="setting-chunk-toasts-mode">Toasts por parte/fatia</label>
-                <select id="setting-chunk-toasts-mode" name="chunk_toasts_mode" class="form-select">
-                  <option value="individual">Individual (1 toast por parte)</option>
+                <label for="rapido-modo-toasts-fatias">Toasts por parte/fatia</label>
+                <select id="rapido-modo-toasts-fatias" class="form-select">
+                  <option value="individual">Individual (5 partes = 5 toasts)</option>
                   <option value="agrupado">Agrupado (1 toast atualizado)</option>
                 </select>
               </div>
               <div class="form-group">
-                <label for="setting-max-toasts">Máx. de toasts no prédio</label>
-                <input type="number" id="setting-max-toasts" name="max_visible_toasts" class="form-input" min="1" max="8" step="1" value="5">
-              </div>
-              <div class="setting-item setting-item-compacto">
-                <div class="setting-text">
-                  <label class="setting-label" for="setting-anti-hallucination">Anti-alucinação em silêncio</label>
-                  <p class="setting-hint">Descarta silêncio/ventilador e frases fantasma (3 camadas).</p>
-                </div>
-                <label class="switch" for="setting-anti-hallucination">
-                  <input type="checkbox" id="setting-anti-hallucination" name="anti_hallucination_enabled" checked>
-                  <span class="slider" aria-hidden="true"></span>
-                </label>
-              </div>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="setting-toast-progress-theme">Paleta da barra de progresso</label>
-                <select id="setting-toast-progress-theme" name="toast_progress_color_theme" class="form-select">
-                  <option value="semaforo">Semáforo (0–30% Verde · 30–70% Amarelo · 70–100% Vermelho)</option>
+                <label for="rapido-tema-progresso-toast">Cor da barra de progresso</label>
+                <select id="rapido-tema-progresso-toast" class="form-select">
+                  <option value="semaforo">Semáforo (Verde → Amarelo → Vermelho)</option>
                   <option value="neutro">Neutro (Branco translúcido)</option>
                 </select>
               </div>
-              <div class="form-group">
-                <label for="setting-audio-retention">Retenção de áudios enviados (dias, 0 = nunca apagar)</label>
-                <input type="number" id="setting-audio-retention" name="audio_retention_days" class="form-input" min="0" max="3650" step="5" value="0">
-              </div>
             </div>
+          </div>
+        </section>
 
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-native-toasts">Toasts nativos no canto superior direito</label>
-                <p class="setting-hint">Exibe o prédio de notificações com efeito gaveta (sem explosão).</p>
-              </div>
-              <label class="switch" for="setting-native-toasts">
-                <input type="checkbox" id="setting-native-toasts" name="native_toasts_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-toast-progress-enabled">Background como barra de progresso percentual</label>
-                <p class="setting-hint">Preenche o fundo dos toasts de 0% a 100% conforme o progresso ou contagem regressiva.</p>
-              </div>
-              <label class="switch" for="setting-toast-progress-enabled">
-                <input type="checkbox" id="setting-toast-progress-enabled" name="toast_progress_bar_enabled" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <span class="setting-label">Limpeza segura de disco (áudios enviados antigos)</span>
-                <p class="setting-hint">Apaga apenas áudios já enviados com mais de 30 dias, preservando qualquer item com erro ou pendente.</p>
-              </div>
-              <button type="button" class="btn btn-outline btn-sm" id="btn-limpar-audios-antigos">Limpar &gt; 30 dias</button>
-            </div>
-          </fieldset>
-
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Foco, inserção e sistema</legend>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-grammar">Correção gramatical automática</label>
-                <p class="setting-hint">Aplica pontuação e concordância preservando seu estilo.</p>
-              </div>
-              <label class="switch" for="setting-grammar">
-                <input type="checkbox" id="setting-grammar" name="grammar_correction" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-append">Adicionar no cursor (append)</label>
-                <p class="setting-hint">Insere novos ditados logo após o trecho anterior sem apagar.</p>
-              </div>
-              <label class="switch" for="setting-append">
-                <input type="checkbox" id="setting-append" name="append_at_cursor" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-auto-hunt">Caçar campo editável na aba ativa</label>
-                <p class="setting-hint">Procura compositores de chat e contenteditable mesmo em SPAs profundas.</p>
-              </div>
-              <label class="switch" for="setting-auto-hunt">
-                <input type="checkbox" id="setting-auto-hunt" name="auto_hunt_input" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-click-focus">Clique suave de contingência para focar</label>
-                <p class="setting-hint">Clica na área segura do compositor e restaura o ponteiro do mouse.</p>
-              </div>
-              <label class="switch" for="setting-click-focus">
-                <input type="checkbox" id="setting-click-focus" name="click_to_focus_input" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-no-focus-modal">Exibir modal bloqueante se não houver foco</label>
-                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e exibe a notificação de recuperação (30s / 60s).</p>
-              </div>
-              <label class="switch" for="setting-no-focus-modal">
-                <input type="checkbox" id="setting-no-focus-modal" name="no_focus_modal_alert">
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="setting-item">
-              <div class="setting-text">
-                <label class="setting-label" for="setting-autostart">Iniciar no login (LaunchAgent)</label>
-                <p class="setting-hint">Roda a bateria de 11 testes sempre que o MacBook liga.</p>
-              </div>
-              <label class="switch" for="setting-autostart">
-                <input type="checkbox" id="setting-autostart" name="auto_start_login" checked>
-                <span class="slider" aria-hidden="true"></span>
-              </label>
-            </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="setting-insertion-method">Método de inserção</label>
-                <select id="setting-insertion-method" name="insertion_method" class="form-select">
-                  <option value="clipboard_paste">Colagem rápida (preserva clipboard)</option>
-                  <option value="keystroke">Digitação Unicode (tecla a tecla)</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label for="setting-local-whisper">Modelo whisper.cpp local</label>
-                <select id="setting-local-whisper" name="local_whisper_model" class="form-select">
-                  <option value="auto">Automático (small-q5_1 → base → tiny)</option>
-                  <option value="small-q5_1">small-q5_1 (equilibrado, 181 MB)</option>
-                  <option value="base">base (rápido, 141 MB)</option>
-                  <option value="tiny">tiny (ultra leve, 74 MB)</option>
-                  <option value="small">small (maior precisão, 465 MB)</option>
-                </select>
+        <!-- Formulário Unificado de Preferências -->
+        <form class="settings-form" id="form-configuracoes" action="/settings" method="POST">
+          <fieldset class="grupo-preferencias" id="secao-pref-acionamento">
+            <legend class="grupo-preferencias-titulo">Acionamento do atalho</legend>
+            <div class="grupo-preferencias-corpo">
+              <div class="opcoes-radio-modo">
+                <label class="opcao-radio-card" for="radio-modo-hibrido">
+                  <input type="radio" id="radio-modo-hibrido" name="modo_acionamento" value="hibrido" checked>
+                  <div class="opcao-radio-texto">
+                    <span class="opcao-radio-titulo">Híbrido (segurar ou toque rápido)</span>
+                    <span class="opcao-radio-sub">Segurar ≥ 0.35s envia ao soltar; toque curto trava ligado.</span>
+                  </div>
+                </label>
+                <label class="opcao-radio-card" for="radio-modo-segurar">
+                  <input type="radio" id="radio-modo-segurar" name="modo_acionamento" value="segurar">
+                  <div class="opcao-radio-texto">
+                    <span class="opcao-radio-titulo">Segurar para falar</span>
+                    <span class="opcao-radio-sub">Encerra sempre assim que soltar a tecla.</span>
+                  </div>
+                </label>
+                <label class="opcao-radio-card" for="radio-modo-alternar">
+                  <input type="radio" id="radio-modo-alternar" name="modo_acionamento" value="alternar">
+                  <div class="opcao-radio-texto">
+                    <span class="opcao-radio-titulo">Toque para alternar</span>
+                    <span class="opcao-radio-sub">1º toque inicia; 2º toque encerra e envia.</span>
+                  </div>
+                </label>
               </div>
             </div>
           </fieldset>
 
-          <fieldset class="settings-section">
-            <legend class="settings-section-title">Atalho, idioma e modelos na nuvem</legend>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="setting-hotkey">Tecla de atalho global</label>
-                <select id="setting-hotkey" name="hotkey" class="form-select">
-                  <option value="Alt">⌥ Option / Alt</option>
-                  <option value="Control">⌃ Control</option>
-                  <option value="Command">⌘ Command</option>
-                  <option value="Shift">⇧ Shift</option>
-                </select>
+          <fieldset class="grupo-preferencias" id="secao-pref-fatias">
+            <legend class="grupo-preferencias-titulo">Fatias, streaming progressivo e tempos</legend>
+            <div class="grupo-preferencias-corpo">
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setting-chunk-start">Iniciar fatias aos (seg)</label>
+                  <input type="number" id="setting-chunk-start" name="chunk_start_seconds" class="form-input" min="5" max="300" step="5" value="60">
+                </div>
+                <div class="form-group">
+                  <label for="setting-chunk-seconds">Duração de cada fatia (seg)</label>
+                  <input type="number" id="setting-chunk-seconds" name="chunk_seconds" class="form-input" min="5" max="300" step="5" value="60">
+                </div>
+                <div class="form-group">
+                  <label for="setting-chunk-overlap">Sobreposição ± (seg)</label>
+                  <input type="number" id="setting-chunk-overlap" name="chunk_overlap_seconds" class="form-input" min="0" max="5" step="0.5" value="1">
+                </div>
               </div>
-              <div class="form-group">
-                <label for="setting-language">Idioma base da fala</label>
-                <select id="setting-language" name="language" class="form-select">
-                  <option value="pt">Português (pt-BR)</option>
-                  <option value="en">Inglês (en-US)</option>
-                  <option value="es">Espanhol (es)</option>
-                  <option value="fr">Francês (fr)</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="setting-stt-model">Modelo Whisper STT (Groq)</label>
-                <input type="text" id="setting-stt-model" name="groq_stt_model" class="form-input" value="whisper-large-v3-turbo" autocomplete="off">
-              </div>
-              <div class="form-group">
-                <label for="setting-llm-model">Modelo LLM de tom (Groq)</label>
-                <input type="text" id="setting-llm-model" name="groq_llm_model" class="form-input" value="qwen/qwen3.8-27b" autocomplete="off">
-              </div>
-            </div>
 
-            <div class="settings-footer">
-              <button type="submit" class="btn btn-primary" id="btn-save-settings">Salvar preferências</button>
+              <div class="grade-campos-4">
+                <div class="form-group">
+                  <label for="setting-smart-pause-window">Janela busca pausa VAD (seg)</label>
+                  <input type="number" id="setting-smart-pause-window" name="smart_pause_search_window_seconds" class="form-input" min="0" max="12" step="0.5" value="6">
+                </div>
+                <div class="form-group">
+                  <label for="setting-max-retries">Tentativas por motor local</label>
+                  <input type="number" id="setting-max-retries" name="provider_max_retries" class="form-input" min="1" max="5" step="1" value="3">
+                </div>
+                <div class="form-group">
+                  <label for="setting-silence-stop">Auto-parar silêncio (seg)</label>
+                  <input type="number" id="setting-silence-stop" name="silence_auto_stop_seconds" class="form-input" min="10" max="1200" step="10" value="120">
+                </div>
+                <div class="form-group">
+                  <label for="setting-auto-restart">Auto-reiniciar após erros</label>
+                  <input type="number" id="setting-auto-restart" name="auto_restart_error_threshold" class="form-input" min="2" max="10" step="1" value="3">
+                </div>
+              </div>
+
+              <div class="lista-alternadores">
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-smart-pause-split">Corte inteligente na pausa entre palavras (VAD)</label>
+                    <p class="setting-hint">Procura uma pausa natural antes do corte da fatia para não cortar nenhuma palavra ao meio (mantém overlap de 1s como segurança).</p>
+                  </div>
+                  <label class="switch" for="setting-smart-pause-split">
+                    <input type="checkbox" id="setting-smart-pause-split" name="smart_pause_split_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-chunk-backup">Backup contínuo em fatias (OGG)</label>
+                    <p class="setting-hint">Grava cada bloco em disco enquanto você fala para zero perda.</p>
+                  </div>
+                  <label class="switch" for="setting-chunk-backup">
+                    <input type="checkbox" id="setting-chunk-backup" name="chunk_backup_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-progressive-transcription">Transcrever fatias enquanto fala (streaming)</label>
+                    <p class="setting-hint">Assim que a primeira fatia fecha (ex.: 30s ou 1 min), já envia para o Groq sem esperar terminar a gravação.</p>
+                  </div>
+                  <label class="switch" for="setting-progressive-transcription">
+                    <input type="checkbox" id="setting-progressive-transcription" name="progressive_transcription_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-progressive-insertion">Inserir texto no input a cada fatia concluída</label>
+                    <p class="setting-hint">Joga progressivamente cada trecho deduplicado no campo focado; desligado, cola tudo junto ao parar.</p>
+                  </div>
+                  <label class="switch" for="setting-progressive-insertion">
+                    <input type="checkbox" id="setting-progressive-insertion" name="progressive_insertion_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-progressive-rewrite">Aplicar pontuação/tom em cada fatia no streaming</label>
+                    <p class="setting-hint">Usa timeout curto (12s) por fatia com fallback imediato para o texto bruto se necessário.</p>
+                  </div>
+                  <label class="switch" for="setting-progressive-rewrite">
+                    <input type="checkbox" id="setting-progressive-rewrite" name="progressive_rewrite_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="grupo-preferencias" id="secao-pref-notificacoes">
+            <legend class="grupo-preferencias-titulo">Notificações, toasts e recuperação pós-fala</legend>
+            <div class="grupo-preferencias-corpo">
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setting-recovery-format">Formato da recuperação</label>
+                  <select id="setting-recovery-format" name="recovery_notification_format" class="form-select">
+                    <option value="toast">Somente Toast com barra %</option>
+                    <option value="bolha">Bolha circular clássica</option>
+                    <option value="ambos">Toast + Bolha juntos</option>
+                    <option value="desativada">Desativada</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="setting-recovery-mode">Quando exibir recuperação</label>
+                  <select id="setting-recovery-mode" name="recovery_bubble_mode" class="form-select">
+                    <option value="sempre">Sempre após falar</option>
+                    <option value="somente_falha">Somente se falhar foco/inserção</option>
+                    <option value="desativada">Desativada</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="setting-recovery-click">Ação ao clicar</label>
+                  <select id="setting-recovery-click" name="recovery_bubble_click_action" class="form-select">
+                    <option value="copiar">Copiar para Cmd+V</option>
+                    <option value="colar_com_atraso">Aguardar 2s e colar no cursor</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setting-bubble-seconds">Cópia curta &lt;5 min (seg)</label>
+                  <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="5" max="300" step="5" value="30">
+                </div>
+                <div class="form-group">
+                  <label for="setting-bubble-long-seconds">Cópia longa ≥5 min (seg)</label>
+                  <input type="number" id="setting-bubble-long-seconds" name="recovery_bubble_long_seconds" class="form-input" min="10" max="600" step="5" value="60">
+                </div>
+                <div class="form-group">
+                  <label for="setting-long-threshold-seconds">Limiar gravação longa (seg)</label>
+                  <input type="number" id="setting-long-threshold-seconds" name="recovery_long_threshold_seconds" class="form-input" min="30" max="3600" step="30" value="300">
+                </div>
+              </div>
+
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setting-chunk-toasts-mode">Toasts por parte/fatia</label>
+                  <select id="setting-chunk-toasts-mode" name="chunk_toasts_mode" class="form-select">
+                    <option value="individual">Individual (1 toast por parte)</option>
+                    <option value="agrupado">Agrupado (1 toast atualizado)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="setting-max-toasts">Máx. de toasts no prédio</label>
+                  <input type="number" id="setting-max-toasts" name="max_visible_toasts" class="form-input" min="1" max="8" step="1" value="5">
+                </div>
+                <div class="form-group">
+                  <label for="setting-audio-retention">Retenção áudios enviados (dias, 0 = sempre)</label>
+                  <input type="number" id="setting-audio-retention" name="audio_retention_days" class="form-input" min="0" max="3650" step="5" value="0">
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="setting-toast-progress-theme">Paleta da barra de progresso</label>
+                  <select id="setting-toast-progress-theme" name="toast_progress_color_theme" class="form-select">
+                    <option value="semaforo">Semáforo (0–30% Verde · 30–70% Amarelo · 70–100% Vermelho)</option>
+                    <option value="neutro">Neutro (Branco translúcido)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="lista-alternadores">
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-anti-hallucination">Anti-alucinação em silêncio (3 camadas)</label>
+                    <p class="setting-hint">Descarta silêncio, ruído constante de ventilador e frases fantasma do Whisper.</p>
+                  </div>
+                  <label class="switch" for="setting-anti-hallucination">
+                    <input type="checkbox" id="setting-anti-hallucination" name="anti_hallucination_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-native-toasts">Toasts nativos no canto superior direito</label>
+                    <p class="setting-hint">Exibe o prédio de notificações com efeito gaveta (sem explosão).</p>
+                  </div>
+                  <label class="switch" for="setting-native-toasts">
+                    <input type="checkbox" id="setting-native-toasts" name="native_toasts_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-toast-progress-enabled">Background como barra de progresso percentual</label>
+                    <p class="setting-hint">Preenche o fundo dos toasts de 0% a 100% conforme o progresso ou contagem regressiva.</p>
+                  </div>
+                  <label class="switch" for="setting-toast-progress-enabled">
+                    <input type="checkbox" id="setting-toast-progress-enabled" name="toast_progress_bar_enabled" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <span class="setting-label">Limpeza segura de disco (áudios enviados antigos)</span>
+                    <p class="setting-hint">Apaga apenas áudios já enviados com mais de 30 dias, preservando qualquer item com erro ou pendente.</p>
+                  </div>
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-limpar-audios-antigos">Limpar &gt; 30 dias</button>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="grupo-preferencias" id="secao-pref-foco">
+            <legend class="grupo-preferencias-titulo">Foco, inserção e sistema</legend>
+            <div class="grupo-preferencias-corpo">
+              <div class="lista-alternadores">
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-grammar">Correção gramatical automática</label>
+                    <p class="setting-hint">Aplica pontuação e concordância preservando seu estilo.</p>
+                  </div>
+                  <label class="switch" for="setting-grammar">
+                    <input type="checkbox" id="setting-grammar" name="grammar_correction" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-append">Adicionar no cursor (append)</label>
+                    <p class="setting-hint">Insere novos ditados logo após o trecho anterior sem apagar.</p>
+                  </div>
+                  <label class="switch" for="setting-append">
+                    <input type="checkbox" id="setting-append" name="append_at_cursor" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-auto-hunt">Caçar campo editável na aba ativa</label>
+                    <p class="setting-hint">Procura compositores de chat e contenteditable mesmo em SPAs profundas.</p>
+                  </div>
+                  <label class="switch" for="setting-auto-hunt">
+                    <input type="checkbox" id="setting-auto-hunt" name="auto_hunt_input" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-click-focus">Clique suave de contingência para focar</label>
+                    <p class="setting-hint">Clica na área segura do compositor e restaura o ponteiro do mouse.</p>
+                  </div>
+                  <label class="switch" for="setting-click-focus">
+                    <input type="checkbox" id="setting-click-focus" name="click_to_focus_input" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-no-focus-modal">Exibir modal bloqueante se não houver foco</label>
+                    <p class="setting-hint">Desativado por padrão: copia para Cmd+V e exibe a notificação de recuperação (30s / 60s).</p>
+                  </div>
+                  <label class="switch" for="setting-no-focus-modal">
+                    <input type="checkbox" id="setting-no-focus-modal" name="no_focus_modal_alert">
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div class="setting-text">
+                    <label class="setting-label" for="setting-autostart">Iniciar no login (LaunchAgent)</label>
+                    <p class="setting-hint">Roda a bateria de 11 testes sempre que o MacBook liga.</p>
+                  </div>
+                  <label class="switch" for="setting-autostart">
+                    <input type="checkbox" id="setting-autostart" name="auto_start_login" checked>
+                    <span class="slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="setting-insertion-method">Método de inserção</label>
+                  <select id="setting-insertion-method" name="insertion_method" class="form-select">
+                    <option value="clipboard_paste">Colagem rápida (preserva clipboard)</option>
+                    <option value="keystroke">Digitação Unicode (tecla a tecla)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="setting-local-whisper">Modelo whisper.cpp local</label>
+                  <select id="setting-local-whisper" name="local_whisper_model" class="form-select">
+                    <option value="auto">Automático (small-q5_1 → base → tiny)</option>
+                    <option value="small-q5_1">small-q5_1 (equilibrado, 181 MB)</option>
+                    <option value="base">base (rápido, 141 MB)</option>
+                    <option value="tiny">tiny (ultra leve, 74 MB)</option>
+                    <option value="small">small (maior precisão, 465 MB)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset class="grupo-preferencias" id="secao-pref-modelos">
+            <legend class="grupo-preferencias-titulo">Atalho, idioma e modelos na nuvem</legend>
+            <div class="grupo-preferencias-corpo">
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="setting-hotkey">Tecla de atalho global</label>
+                  <select id="setting-hotkey" name="hotkey" class="form-select">
+                    <option value="Alt">⌥ Option / Alt</option>
+                    <option value="Control">⌃ Control</option>
+                    <option value="Command">⌘ Command</option>
+                    <option value="Shift">⇧ Shift</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="setting-language">Idioma base da fala</label>
+                  <select id="setting-language" name="language" class="form-select">
+                    <option value="pt">Português (pt-BR)</option>
+                    <option value="en">Inglês (en-US)</option>
+                    <option value="es">Espanhol (es)</option>
+                    <option value="fr">Francês (fr)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="setting-stt-model">Modelo Whisper STT (Groq)</label>
+                  <input type="text" id="setting-stt-model" name="groq_stt_model" class="form-input" value="whisper-large-v3-turbo" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                </div>
+                <div class="form-group">
+                  <label for="setting-llm-model">Modelo LLM de tom (Groq)</label>
+                  <input type="text" id="setting-llm-model" name="groq_llm_model" class="form-input" value="qwen/qwen3.8-27b" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <!-- Barra de Ações Sticky fora dos Fieldsets -->
+          <div class="barra-acoes-preferencias" id="barra-acoes-preferencias">
+            <span class="estado-alteracoes-preferencias" id="estado-alteracoes-preferencias" role="status" aria-live="polite">
+              Preferências sincronizadas
+            </span>
+            <div class="acoes-cabecalho">
               <button type="button" class="btn btn-outline" id="btn-reset-settings">Restaurar padrões</button>
+              <button type="submit" class="btn btn-primary" id="btn-save-settings">Salvar preferências</button>
             </div>
-          </fieldset>
+          </div>
         </form>
       </section>
 
@@ -1199,6 +1311,6 @@
   <div id="anunciador-acessivel" class="visualmente-oculto" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="anunciador-alerta-acessivel" class="visualmente-oculto" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
-  <script src="js/app.js"></script>
+  <script src="js/app.js?v=3.2.0"></script>
 </body>
 </html>
