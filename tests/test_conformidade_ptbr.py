@@ -7,7 +7,7 @@ import tokenize
 from pathlib import Path
 
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
-PASTAS_ALVO = ("backend", "packaging", "tests")
+PASTAS_ALVO = ("backend", "packaging", "scripts", "tests")
 
 # Métodos de protocolo exigidos pelos frameworks Cocoa / AppKit / PyObjC no macOS
 METODOS_PROTOCOLO_COCOA = {

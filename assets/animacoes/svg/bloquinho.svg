@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="brickTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#dc2626"/>
+    </linearGradient>
+    <linearGradient id="brickSide" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#dc2626"/><stop offset="100%" stop-color="#991b1b"/>
+    </linearGradient>
+  </defs>
+  <!-- Peça isométrica genérica 2x4 (8 pinos alinhados, sem marca registrada) -->
+  <polygon points="64,30 116,56 64,82 12,56" fill="url(#brickTop)" stroke="#7f1d1d" stroke-width="2.6" stroke-linejoin="round"/>
+  <polygon points="12,56 64,82 64,110 12,84" fill="url(#brickSide)" stroke="#7f1d1d" stroke-width="2.6" stroke-linejoin="round"/>
+  <polygon points="116,56 64,82 64,110 116,84" fill="#7f1d1d" stroke="#450a0a" stroke-width="2.6" stroke-linejoin="round"/>
+  <g fill="#ef4444" stroke="#7f1d1d" stroke-width="1.8">
+    <ellipse cx="32" cy="54" rx="7" ry="4"/><ellipse cx="47" cy="46.5" rx="7" ry="4"/>
+    <ellipse cx="62" cy="39" rx="7" ry="4"/><ellipse cx="77" cy="46.5" rx="7" ry="4"/>
+    <ellipse cx="47" cy="61.5" rx="7" ry="4"/><ellipse cx="62" cy="54" rx="7" ry="4"/>
+    <ellipse cx="77" cy="61.5" rx="7" ry="4"/><ellipse cx="92" cy="54" rx="7" ry="4"/>
+  </g>
+  <g fill="#fca5a5" opacity="0.7">
+    <ellipse cx="30.5" cy="52.8" rx="2.6" ry="1.2"/><ellipse cx="45.5" cy="45.3" rx="2.6" ry="1.2"/>
+    <ellipse cx="60.5" cy="37.8" rx="2.6" ry="1.2"/><ellipse cx="75.5" cy="45.3" rx="2.6" ry="1.2"/>
+    <ellipse cx="45.5" cy="60.3" rx="2.6" ry="1.2"/><ellipse cx="60.5" cy="52.8" rx="2.6" ry="1.2"/>
+    <ellipse cx="75.5" cy="60.3" rx="2.6" ry="1.2"/><ellipse cx="90.5" cy="52.8" rx="2.6" ry="1.2"/>
+  </g>
+</svg>

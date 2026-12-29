@@ -80,9 +80,14 @@ def _garantir_esquema_conexao(conexao: sqlite3.Connection) -> None:
 
 
 def obter_conexao() -> sqlite3.Connection:
-    """Abre conexão SQLite lendo dinamicamente config.ARQUIVO_BANCO_HISTORICO."""
+    """Abre conexão SQLite lendo dinamicamente config.ARQUIVO_BANCO_HISTORICO e garantindo chmod 0600."""
     caminho_banco = Path(config.ARQUIVO_BANCO_HISTORICO)
     caminho_banco.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if not caminho_banco.parent.is_symlink():
+            os.chmod(caminho_banco.parent, 0o700)
+    except Exception:
+        pass
     ja_existia = caminho_banco.exists() and caminho_banco.stat().st_size > 0
 
     conexao = sqlite3.connect(str(caminho_banco))
@@ -91,6 +96,11 @@ def obter_conexao() -> sqlite3.Connection:
     chave_banco = str(caminho_banco.resolve())
     if not ja_existia or chave_banco not in _bancos_inicializados:
         _garantir_esquema_conexao(conexao)
+        try:
+            if caminho_banco.exists() and not caminho_banco.is_symlink():
+                os.chmod(caminho_banco, 0o600)
+        except Exception:
+            pass
         _bancos_inicializados.add(chave_banco)
 
     return conexao

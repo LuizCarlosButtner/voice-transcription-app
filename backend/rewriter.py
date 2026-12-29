@@ -1,6 +1,9 @@
 """Reescrita de texto transcrito para ajuste de pontuação, tom de voz e tradução."""
 
+import asyncio
+import threading
 import time
+import weakref
 from typing import Any, Optional
 
 import httpx
@@ -13,6 +16,7 @@ URL_CHAT_GROQ = "https://api.groq.com/openai/v1/chat/completions"
 MODELO_CONTINGENCIA_GROQ = "llama-3.3-70b-versatile"
 TEMPO_LIMITE_REESCRITA_SEGUNDOS = 60.0
 TAMANHO_BLOCO_REESCRITA = 2400
+_CLASSE_CLIENTE_HTTPX_REAL = httpx.AsyncClient
 
 INSTRUCOES_TOM_PTBR: dict[str, str] = {
     "verbatim": """Você é um pontuador gramatical estrito de transcrição de voz em português brasileiro.
@@ -70,8 +74,53 @@ class ReescritorTexto:
     def __init__(self, chave_api: Optional[str] = None, roteador_chaves=None) -> None:
         self._chave_explicita = chave_api
         self._roteador_explicito = roteador_chaves
+        self._trava_clientes = threading.Lock()
+        self._clientes_por_loop: weakref.WeakKeyDictionary[Any, httpx.AsyncClient] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def _obter_cliente_http_persistente(
+        self, timeout_efetivo: float
+    ) -> Optional[httpx.AsyncClient]:
+        """Mantém 1 pool HTTP keep-alive isolado por event loop com proteção de trava; None se simulado."""
+        if httpx.AsyncClient is not _CLASSE_CLIENTE_HTTPX_REAL:
+            return None
+        try:
+            loop_atual = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        with self._trava_clientes:
+            existente = self._clientes_por_loop.get(loop_atual)
+            if existente is not None and not existente.is_closed:
+                return existente
+            limites = httpx.Limits(
+                max_keepalive_connections=8,
+                max_connections=16,
+                keepalive_expiry=60.0,
+            )
+            novo = httpx.AsyncClient(
+                timeout=timeout_efetivo,
+                limits=limites,
+            )
+            self._clientes_por_loop[loop_atual] = novo
+            return novo
+
+    async def fechar_cliente_loop_atual(self) -> None:
+        """Fecha o pool HTTP persistente do event loop atual sem vazar descritores."""
+        try:
+            loop_atual = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        with self._trava_clientes:
+            cliente = self._clientes_por_loop.pop(loop_atual, None)
+        if cliente is not None and not cliente.is_closed:
+            try:
+                await cliente.aclose()
+            except Exception:
+                pass
 
     def _obter_candidatas(self) -> list[ChaveGroqCandidata]:
+        """Consulta chaves elegíveis estritamente no escopo `llm` (isolado do STT)."""
         if self._chave_explicita:
             return [
                 ChaveGroqCandidata(
@@ -84,7 +133,7 @@ class ReescritorTexto:
                 )
             ]
         roteador = self._roteador_explicito or roteador_chaves_groq
-        return roteador.obter_chaves_candidatas()
+        return roteador.obter_chaves_candidatas(escopo="llm")
 
     def _dividir_texto_em_blocos(self, texto: str, limite: int = TAMANHO_BLOCO_REESCRITA) -> list[str]:
         """Divide textos longos respeitando parágrafos e frases para não truncar saídas."""
@@ -121,6 +170,7 @@ class ReescritorTexto:
         modelo: str,
         instrucao_sistema: str,
         texto_usuario: str,
+        timeout_efetivo: Optional[float] = None,
     ) -> tuple[int, Optional[str], Optional[str]]:
         max_tokens = min(8192, max(1024, int(len(texto_usuario) * 1.4)))
         carga_requisicao = {
@@ -136,11 +186,13 @@ class ReescritorTexto:
             "Authorization": f"Bearer {chave_api}",
             "Content-Type": "application/json",
         }
-        resposta = await cliente.post(
-            URL_CHAT_GROQ,
-            headers=cabecalhos,
-            json=carga_requisicao,
-        )
+        kwargs_post: dict[str, Any] = {
+            "headers": cabecalhos,
+            "json": carga_requisicao,
+        }
+        if timeout_efetivo is not None and httpx.AsyncClient is _CLASSE_CLIENTE_HTTPX_REAL:
+            kwargs_post["timeout"] = float(timeout_efetivo)
+        resposta = await cliente.post(URL_CHAT_GROQ, **kwargs_post)
         if resposta.status_code != 200:
             return resposta.status_code, None, redigir_segredos(resposta.text[:200])
         dados_resposta = resposta.json()
@@ -193,17 +245,27 @@ class ReescritorTexto:
             else bool(correcao_gramatical)
         )
 
-        if not deve_traduzir and tom_selecionado == "verbatim" and not aplicar_gramatica:
-            return {
-                "ok": True,
-                "text": texto_bruto.strip(),
-                "tone": tom_selecionado,
-                "grammar_fixed": False,
-                "translated": False,
-                "took_ms": 0,
-                "fallback_used": False,
-                "warning": None,
-            }
+        texto_limpo = texto_bruto.strip()
+        if not deve_traduzir and tom_selecionado == "verbatim":
+            palavras_curtas = texto_limpo.split()
+            ja_pontuado_curto = (
+                len(palavras_curtas) <= 3
+                and len(texto_limpo) >= 2
+                and texto_limpo[0].isupper()
+                and texto_limpo[-1] in ".?!…"
+            )
+            if (not aplicar_gramatica) or ja_pontuado_curto:
+                return {
+                    "ok": True,
+                    "text": texto_limpo,
+                    "tone": tom_selecionado,
+                    "grammar_fixed": False,
+                    "translated": False,
+                    "took_ms": 0,
+                    "fallback_used": False,
+                    "atalho_rapido": ja_pontuado_curto,
+                    "warning": None,
+                }
 
         candidatas = self._obter_candidatas()
         if not candidatas:
@@ -235,123 +297,148 @@ class ReescritorTexto:
         timeout_efetivo = float(tempo_limite_segundos or TEMPO_LIMITE_REESCRITA_SEGUNDOS)
         roteador = self._roteador_explicito or roteador_chaves_groq
 
-        try:
-            async with httpx.AsyncClient(timeout=timeout_efetivo) as cliente:
-                partes_reescritas: list[str] = []
-                ultimo_codigo = 0
-                for bloco in blocos:
-                    bloco_ok = None
-                    # Reconsulta chaves saudáveis a cada bloco para nunca insistir em chave recém-colocada em molho
-                    candidatas_bloco = self._obter_candidatas()
-                    if not candidatas_bloco:
-                        break
-                    for candidata in candidatas_bloco:
-                        for modelo_atual in modelos_tentativa:
-                            try:
-                                cod, txt_res, det = await self._consultar_modelo_groq(
-                                    cliente,
-                                    candidata.chave_api,
-                                    modelo_atual,
-                                    instrucao_sistema,
-                                    bloco,
+        async def _executar_blocos(cliente: httpx.AsyncClient) -> dict[str, Any]:
+            partes_reescritas: list[str] = []
+            ultimo_codigo = 0
+            chave_usada_apelido = ""
+            for bloco in blocos:
+                bloco_ok = None
+                # Reconsulta chaves saudáveis no escopo LLM sem jamais interferir no escopo STT
+                candidatas_bloco = self._obter_candidatas()
+                if not candidatas_bloco:
+                    tempo_ms = int((time.time() - inicio) * 1000)
+                    return {
+                        "ok": True,
+                        "text": texto_bruto.strip(),
+                        "tone": tom_selecionado,
+                        "grammar_fixed": False,
+                        "translated": False,
+                        "took_ms": tempo_ms,
+                        "fallback_used": True,
+                        "warning": "Chaves Groq esgotadas no escopo LLM durante reescrita multi-bloco; mantido texto bruto",
+                    }
+                for candidata in candidatas_bloco:
+                    for modelo_atual in modelos_tentativa:
+                        try:
+                            cod, txt_res, det = await self._consultar_modelo_groq(
+                                cliente,
+                                candidata.chave_api,
+                                modelo_atual,
+                                instrucao_sistema,
+                                bloco,
+                                timeout_efetivo=timeout_efetivo,
+                            )
+                        except (httpx.TimeoutException, httpx.ConnectError) as erro_rede:
+                            ultimo_codigo = 0
+                            if not self._chave_explicita:
+                                roteador.registrar_erro(
+                                    candidata.id_chave,
+                                    motivo=f"LLM rede ({type(erro_rede).__name__}) em '{candidata.apelido}'",
+                                    codigo_http=0,
+                                    escopo="llm",
                                 )
-                            except (httpx.TimeoutException, httpx.ConnectError) as erro_rede:
-                                ultimo_codigo = 0
-                                if not self._chave_explicita:
-                                    roteador.registrar_erro(
-                                        candidata.id_chave,
-                                        motivo=f"LLM rede ({type(erro_rede).__name__}) em '{candidata.apelido}'",
-                                        codigo_http=0,
-                                    )
-                                break
-                            except Exception as erro_req:
-                                ultimo_codigo = 0
-                                if not self._chave_explicita:
-                                    roteador.registrar_erro(
-                                        candidata.id_chave,
-                                        motivo=f"LLM exceção ({type(erro_req).__name__}) em '{candidata.apelido}'",
-                                        codigo_http=0,
-                                    )
-                                break
-
-                            ultimo_codigo = cod
-                            if cod == 200 and txt_res:
-                                if not self._chave_explicita:
-                                    roteador.registrar_sucesso(candidata.id_chave)
-                                registrar_evento(
-                                    "reescritor",
-                                    "sucesso",
-                                    "Texto reescrito via Groq LLM",
-                                    chave=candidata.apelido,
-                                    modelo=modelo_atual,
-                                    tom=tom,
-                                    traduzir=traduzir_para_ingles,
-                                )
-                                bloco_ok = txt_res
-                                break
-                            if cod == 429:
-                                registrar_evento(
-                                    "reescritor",
-                                    "cota_429",
-                                    "LLM atingiu limite 429 — rotacionando chave",
-                                    nivel="WARNING",
-                                    chave=candidata.apelido,
-                                    modelo=modelo_atual,
-                                )
-                                if not self._chave_explicita:
-                                    roteador.registrar_erro(
-                                        candidata.id_chave,
-                                        motivo=f"LLM HTTP 429 em '{candidata.apelido}'",
-                                        codigo_http=429,
-                                        cota_esgotada=True,
-                                    )
-                                break
-                            if cod == 401:
-                                if not self._chave_explicita:
-                                    roteador.registrar_erro(
-                                        candidata.id_chave,
-                                        motivo=f"LLM HTTP 401 em '{candidata.apelido}'",
-                                        codigo_http=401,
-                                        chave_invalida=True,
-                                    )
-                                break
-                            if cod >= 500:
-                                if not self._chave_explicita:
-                                    roteador.registrar_erro(
-                                        candidata.id_chave,
-                                        motivo=redigir_segredos(f"LLM HTTP {cod}: {(det or '')[:120]}"),
-                                        codigo_http=cod,
-                                    )
-                                break
-                            if cod not in (400, 404, 422):
-                                break
-                        if bloco_ok is not None:
                             break
-                    if bloco_ok is None:
-                        tempo_ms = int((time.time() - inicio) * 1000)
-                        return {
-                            "ok": True,
-                            "text": texto_bruto.strip(),
-                            "tone": tom_selecionado,
-                            "grammar_fixed": False,
-                            "translated": False,
-                            "took_ms": tempo_ms,
-                            "fallback_used": True,
-                            "warning": f"HTTP {ultimo_codigo} na API LLM; mantido texto bruto",
-                        }
-                    partes_reescritas.append(bloco_ok)
+                        except Exception as erro_req:
+                            ultimo_codigo = 0
+                            if not self._chave_explicita:
+                                roteador.registrar_erro(
+                                    candidata.id_chave,
+                                    motivo=f"LLM exceção ({type(erro_req).__name__}) em '{candidata.apelido}'",
+                                    codigo_http=0,
+                                    escopo="llm",
+                                )
+                            break
 
-                tempo_ms = int((time.time() - inicio) * 1000)
-                return {
-                    "ok": True,
-                    "text": "\n\n".join(partes_reescritas).strip(),
-                    "tone": tom_selecionado,
-                    "grammar_fixed": True,
-                    "translated": deve_traduzir,
-                    "took_ms": tempo_ms,
-                    "fallback_used": False,
-                    "warning": None,
-                }
+                        ultimo_codigo = cod
+                        if cod == 200 and txt_res:
+                            chave_usada_apelido = candidata.apelido
+                            if not self._chave_explicita:
+                                roteador.registrar_sucesso(candidata.id_chave, escopo="llm")
+                            registrar_evento(
+                                "reescritor",
+                                "sucesso",
+                                "Texto reescrito via Groq LLM",
+                                chave=candidata.apelido,
+                                modelo=modelo_atual,
+                                tom=tom_selecionado,
+                                traduzir=deve_traduzir,
+                            )
+                            bloco_ok = txt_res
+                            break
+                        if cod in (429, 403, 503):
+                            registrar_evento(
+                                "reescritor",
+                                f"cota_{cod}",
+                                f"LLM recebeu HTTP {cod} — rotacionando chave no escopo LLM",
+                                nivel="WARNING",
+                                chave=candidata.apelido,
+                                modelo=modelo_atual,
+                            )
+                            if not self._chave_explicita:
+                                roteador.registrar_erro(
+                                    candidata.id_chave,
+                                    motivo=f"LLM HTTP {cod} em '{candidata.apelido}'",
+                                    codigo_http=cod,
+                                    cota_esgotada=(cod == 429),
+                                    escopo="llm",
+                                )
+                            break
+                        if cod == 401:
+                            if not self._chave_explicita:
+                                roteador.registrar_erro(
+                                    candidata.id_chave,
+                                    motivo=f"LLM HTTP 401 em '{candidata.apelido}'",
+                                    codigo_http=401,
+                                    chave_invalida=True,
+                                    escopo="llm",
+                                )
+                            break
+                        if cod >= 500:
+                            if not self._chave_explicita:
+                                roteador.registrar_erro(
+                                    candidata.id_chave,
+                                    motivo=redigir_segredos(f"LLM HTTP {cod}: {(det or '')[:120]}"),
+                                    codigo_http=cod,
+                                    escopo="llm",
+                                )
+                            break
+                        if cod not in (400, 404, 422):
+                            break
+                    if bloco_ok is not None:
+                        break
+                if bloco_ok is None:
+                    tempo_ms = int((time.time() - inicio) * 1000)
+                    return {
+                        "ok": True,
+                        "text": texto_bruto.strip(),
+                        "tone": tom_selecionado,
+                        "grammar_fixed": False,
+                        "translated": False,
+                        "took_ms": tempo_ms,
+                        "fallback_used": True,
+                        "warning": f"HTTP {ultimo_codigo} na API LLM; mantido texto bruto",
+                    }
+                partes_reescritas.append(bloco_ok)
+
+            tempo_ms = int((time.time() - inicio) * 1000)
+            return {
+                "ok": True,
+                "text": "\n\n".join(partes_reescritas).strip(),
+                "tone": tom_selecionado,
+                "grammar_fixed": True,
+                "translated": deve_traduzir,
+                "chave_apelido": chave_usada_apelido,
+                "took_ms": tempo_ms,
+                "fallback_used": False,
+                "warning": None,
+            }
+
+        try:
+            cliente_persistente = self._obter_cliente_http_persistente(timeout_efetivo)
+            if cliente_persistente is not None:
+                return await _executar_blocos(cliente_persistente)
+            async with httpx.AsyncClient(timeout=timeout_efetivo) as cliente:
+                return await _executar_blocos(cliente)
         except Exception as erro:
             tempo_ms = int((time.time() - inicio) * 1000)
             return {

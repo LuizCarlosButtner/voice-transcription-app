@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="uru" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f1f5f9"/><stop offset="45%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="couro" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#92400e"/><stop offset="100%" stop-color="#451a03"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-32 64 64)">
+    <path d="M58 106 Q64 122 70 106" fill="none" stroke="#78350f" stroke-width="4"/>
+    <rect x="57" y="52" width="14" height="56" rx="4" fill="url(#couro)" stroke="#292524" stroke-width="2.5"/>
+    <line x1="57" y1="64" x2="71" y2="68" stroke="#d97706" stroke-width="2.5"/>
+    <line x1="57" y1="78" x2="71" y2="82" stroke="#d97706" stroke-width="2.5"/>
+    <line x1="57" y1="92" x2="71" y2="96" stroke="#d97706" stroke-width="2.5"/>
+    <polygon points="30,14 98,14 106,24 106,46 98,54 30,54 22,46 22,24" fill="url(#uru)" stroke="#0f172a" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="34,18 94,18 99,24 29,24" fill="#ffffff" opacity="0.6"/>
+    <!-- Runas nórdicas brilhando em ciano elétrico -->
+    <path d="M44 28 L44 42 M44 35 L52 28 M44 35 L52 42 M64 26 L60 35 H68 L63 44 M78 28 L86 35 L78 42" fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -19,6 +19,8 @@ cloud.md
 node_modules/
 dist/
 build/
+VoiceTranscription.app/
+frontend_test_evidence.png
 __pycache__/
 *.pyc
 venv/

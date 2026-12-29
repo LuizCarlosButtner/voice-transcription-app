@@ -23,9 +23,9 @@ MODELO_INFO_PLIST = f"""<?xml version="1.0" encoding="UTF-8"?>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>3.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>310</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>

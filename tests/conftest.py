@@ -97,6 +97,11 @@ def ambiente_isolado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     novo_gerenciador_cfg = config.GerenciadorConfiguracoes()
     monkeypatch.setattr(config, "gerenciador_configuracoes", novo_gerenciador_cfg)
 
+    # Limpa o cache curto de GET /status entre testes para garantir isolamento total
+    modulo_main = sys.modules.get("main")
+    if modulo_main is not None and hasattr(modulo_main, "_invalidar_cache_status"):
+        modulo_main._invalidar_cache_status()
+
     # Inicializa um banco SQLite totalmente limpo para este teste
     history.inicializar_banco()
 

@@ -24,10 +24,102 @@ from providers.whisper_local import (
 )
 from roteador_chaves_groq import roteador_chaves_groq
 
-DURACAO_MAXIMA_UNICA_SEGUNDOS = 35.0
-DURACAO_SEGMENTO_SEGUNDOS = 30
+DURACAO_MAXIMA_UNICA_SEGUNDOS = 65.0
+DURACAO_SEGMENTO_SEGUNDOS = 60
 SOBREPOSICAO_PADRAO_SEGUNDOS = 1.0
 TAMANHO_MAXIMO_UNICO_BYTES = 10 * 1024 * 1024
+
+_PADRAO_MARCADORES_SOM_WHISPER = re.compile(
+    r"(?:\[\s*(?:m[uú]sica(?:\s+de\s+fundo)?|som\s+de[^\]]*|aplausos?|risos?|sil[eê]ncio|ru[ií]do[^\]]*|music|applause|laughter|blank_audio)\s*\]"
+    r"|\(\s*(?:m[uú]sica(?:\s+de\s+fundo)?|som\s+de[^\)]*|aplausos?|risos?|sil[eê]ncio|music|applause)\s*\)"
+    r"|\*\s*(?:m[uú]sica|aplausos?|risos?|sil[eê]ncio)\s*\*|[♪♫]+)",
+    re.IGNORECASE,
+)
+
+_FRASES_ALUCINACAO_EXATAS = {
+    "obrigado por assistir",
+    "obrigada por assistir",
+    "obrigado por nos assistir",
+    "muito obrigado por assistir",
+    "obrigado por ouvir",
+    "inscreva se no canal",
+    "inscreva se",
+    "curta e compartilhe",
+    "deixe seu like",
+    "ate o proximo video",
+    "legendas pela comunidade amara org",
+    "legendas por amara org",
+    "amara org",
+    "subtitles by the amara org community",
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "music",
+    "musica",
+    "musica de fundo",
+    "som de fundo",
+}
+
+_FRASES_CURTAS_SUSPEITAS_SILENCIO = {
+    "e ai",
+    "oi",
+    "ola",
+    "alo",
+    "tchau",
+    "obrigado",
+    "obrigada",
+    "whats up",
+    "you",
+    "bye",
+}
+
+
+def _normalizar_frase_filtro(texto: str) -> str:
+    """Normaliza frase inteira sem acentos, pontuação nem espaços extras para o filtro anti-alucinação."""
+    decomposta = unicodedata.normalize("NFKD", texto or "")
+    sem_acentos = "".join(c for c in decomposta if not unicodedata.combining(c))
+    apenas_palavras = re.sub(r"[^a-zA-Z0-9\s]+", " ", sem_acentos)
+    return re.sub(r"\s+", " ", apenas_palavras).strip().lower()
+
+
+def filtrar_alucinacao_whisper(
+    texto: str,
+    no_speech_prob: float = 0.0,
+    duracao_ms: int = 0,
+    rms_vocal_max: float = 0.0,
+) -> tuple[str, bool]:
+    """
+    Camada 3 anti-alucinação pós-STT:
+    - Remove marcadores de som ambiente (`[MÚSICA DE FUNDO]`, `[Som de ...]`, `♪`);
+    - Descarta frases fantasma clássicas de treinamento do Whisper ("Obrigado por assistir", "Amara.org");
+    - Descarta interjeições curtas alucinadas em silêncio ("E aí") quando `no_speech_prob` é alta
+      ou o áudio é curto com baixa energia vocal.
+
+    Retorna `(texto_limpo, foi_descartado_como_alucinacao)`.
+    """
+    original = (texto or "").strip()
+    if not original:
+        return "", False
+
+    limpo = _PADRAO_MARCADORES_SOM_WHISPER.sub(" ", original)
+    limpo = re.sub(r"\s+", " ", limpo).strip(" \t\r\n-–—.,;:!?")
+    if not limpo:
+        return "", True
+
+    normalizado = _normalizar_frase_filtro(limpo)
+    if not normalizado or normalizado in _FRASES_ALUCINACAO_EXATAS:
+        return "", True
+
+    if normalizado in _FRASES_CURTAS_SUSPEITAS_SILENCIO:
+        sinal_fraco = rms_vocal_max > 0.0 and rms_vocal_max < 220.0
+        audio_curto_suspeito = duracao_ms > 0 and duracao_ms <= 2000 and (sinal_fraco or no_speech_prob >= 0.30)
+        if no_speech_prob >= 0.45 or sinal_fraco or audio_curto_suspeito:
+            return "", True
+
+    # Preserva pontuação original caso nada tenha sido removido por regex de som ambiente
+    if _PADRAO_MARCADORES_SOM_WHISPER.search(original):
+        return re.sub(r"\s+", " ", _PADRAO_MARCADORES_SOM_WHISPER.sub(" ", original)).strip(), False
+    return original, False
 
 
 def _normalizar_token_comparacao(palavra: str) -> str:
@@ -116,6 +208,15 @@ class GerenciadorTranscricao:
         self._cooldown_provedores: dict[str, float] = {}
         self._ultimo_provedor_utilizado: str = "none"
 
+    @property
+    def provedor_groq(self) -> Optional[ProvedorBaseSTT]:
+        """Expõe o provedor Groq STT registrado para gerenciamento do pool HTTP keep-alive."""
+        return self._provedores.get("groq")
+
+    @provedor_groq.setter
+    def provedor_groq(self, valor: ProvedorBaseSTT) -> None:
+        self._provedores["groq"] = valor
+
     def obter_provedor(self, nome: str) -> Optional[ProvedorBaseSTT]:
         """Retorna a instância do provedor pelo nome, se existir."""
         return self._provedores.get(nome)
@@ -126,15 +227,18 @@ class GerenciadorTranscricao:
             return
         self._cooldown_provedores[nome_provedor] = time.monotonic() + max(5.0, float(segundos))
 
+    def _roteador_groq_ativo(self):
+        """Retorna o roteador BYOK associado ao provedor Groq ativo (explícito ou global)."""
+        prov = self._provedores.get("groq")
+        if isinstance(prov, ProvedorGroqSTT) and prov._chave_explicita is None:
+            return prov._obter_roteador()
+        return None
+
     def provedor_em_cooldown(self, nome_provedor: str) -> bool:
-        """Indica se o provedor está em período de pausa após erro de cota/rate-limit."""
-        if (
-            nome_provedor == "groq"
-            and isinstance(self._provedores.get("groq"), ProvedorGroqSTT)
-            and self._provedores["groq"]._chave_explicita is None
-            and self._provedores["groq"]._roteador_explicito is None
-        ):
-            if roteador_chaves_groq.possui_chave_disponivel():
+        """Indica se o provedor está em período de pausa; no Groq respeita estritamente o escopo `stt`."""
+        if nome_provedor == "groq":
+            roteador_ativo = self._roteador_groq_ativo()
+            if roteador_ativo is not None and roteador_ativo.possui_chave_disponivel(escopo="stt"):
                 self._cooldown_provedores.pop("groq", None)
                 return False
         ate = self._cooldown_provedores.get(nome_provedor, 0.0)
@@ -146,16 +250,12 @@ class GerenciadorTranscricao:
         return True
 
     def segundos_cooldown_restantes(self, nome_provedor: str) -> int:
-        """Retorna quantos segundos restam no cooldown de um provedor (0 se liberado)."""
-        if (
-            nome_provedor == "groq"
-            and isinstance(self._provedores.get("groq"), ProvedorGroqSTT)
-            and self._provedores["groq"]._chave_explicita is None
-            and self._provedores["groq"]._roteador_explicito is None
-            and roteador_chaves_groq.possui_chave_disponivel()
-        ):
-            self._cooldown_provedores.pop("groq", None)
-            return 0
+        """Retorna quantos segundos restam no cooldown de um provedor (0 se liberado no escopo `stt`)."""
+        if nome_provedor == "groq":
+            roteador_ativo = self._roteador_groq_ativo()
+            if roteador_ativo is not None and roteador_ativo.possui_chave_disponivel(escopo="stt"):
+                self._cooldown_provedores.pop("groq", None)
+                return 0
         ate = self._cooldown_provedores.get(nome_provedor, 0.0)
         restante = ate - time.monotonic()
         if restante <= 0.0:
@@ -185,11 +285,13 @@ class GerenciadorTranscricao:
     def obter_status_provedores(self) -> dict[str, Any]:
         """Retorna diagnóstico detalhado em tempo real dos motores STT e do roteador BYOK Groq."""
         configuracoes = obter_configuracoes()
-        resumo_byok = roteador_chaves_groq.obter_resumo()
+        resumo_byok = roteador_chaves_groq.obter_resumo(escopo="stt")
+        resumo_llm = resumo_byok.get("resumo_llm") or {}
         chaves_disponiveis = int(resumo_byok.get("chaves_disponiveis", 0))
         chaves_ativas = int(resumo_byok.get("chaves_ativas", 0))
         chaves_no_escopo = int(resumo_byok.get("chaves_no_escopo", chaves_ativas))
         chaves_em_molho = int(resumo_byok.get("chaves_em_molho", 0))
+        chaves_permanentes = int(resumo_byok.get("chaves_quarentena_permanente", 0))
         menor_molho = int(resumo_byok.get("menor_molho_segundos", 0))
         chave_groq_ok = chaves_no_escopo > 0 or bool(obter_chave_groq())
         groq_em_cooldown = self.provedor_em_cooldown("groq") or (
@@ -198,15 +300,19 @@ class GerenciadorTranscricao:
         cooldown_groq_seg = max(self.segundos_cooldown_restantes("groq"), menor_molho)
 
         if groq_em_cooldown:
-            detalhe_groq = f"Todas as {chaves_no_escopo} chave(s) ativas de molho ({cooldown_groq_seg}s)"
+            if chaves_permanentes >= chaves_no_escopo and chaves_no_escopo > 0:
+                detalhe_groq = f"Todas as {chaves_no_escopo} chave(s) em quarentena permanente (STT)"
+            else:
+                detalhe_groq = f"Todas as {chaves_no_escopo} chave(s) ativas de molho no STT ({cooldown_groq_seg}s)"
         elif chaves_no_escopo > 1:
             detalhe_groq = (
-                f"BYOK: {chaves_disponiveis}/{chaves_no_escopo} pronta(s)"
-                + (f" · {chaves_em_molho} de molho" if chaves_em_molho > 0 else "")
+                f"BYOK STT: {chaves_disponiveis}/{chaves_no_escopo} pronta(s)"
+                + (f" · {chaves_em_molho} molho" if chaves_em_molho > 0 else "")
+                + f" | LLM: {int(resumo_llm.get('chaves_disponiveis', 0))}/{chaves_no_escopo}"
             )
         elif chave_groq_ok:
             modo_txt = "Conta Única" if resumo_byok.get("modo_roteamento") == "unica" else "Groq"
-            detalhe_groq = f"{modo_txt}: 1 chave pronta"
+            detalhe_groq = f"{modo_txt}: 1 chave pronta (STT)"
         else:
             detalhe_groq = "Nenhuma GROQ_API_KEY ativa"
 
@@ -240,6 +346,9 @@ class GerenciadorTranscricao:
                 "chaves_ativas": chaves_ativas,
                 "chaves_disponiveis": chaves_disponiveis,
                 "chaves_em_molho": chaves_em_molho,
+                "chaves_quarentena_permanente": chaves_permanentes,
+                "llm_chaves_disponiveis": int(resumo_llm.get("chaves_disponiveis", 0)),
+                "llm_chaves_em_molho": int(resumo_llm.get("chaves_em_molho", 0)),
                 "em_cooldown": groq_em_cooldown,
                 "cooldown_segundos": cooldown_groq_seg,
                 "detalhe": detalhe_groq,
@@ -330,7 +439,7 @@ class GerenciadorTranscricao:
                     Path(caminho_audio),
                     idioma=idioma_alvo,
                     contexto_anterior=contexto_anterior,
-                    max_tentativas=1,
+                    max_tentativas=None,
                 )
             except TypeError:
                 try:
@@ -358,6 +467,7 @@ class GerenciadorTranscricao:
         idioma_alvo: str,
         contexto_anterior: Optional[str] = None,
         ao_trocar_provedor: Optional[Callable[[str], None]] = None,
+        rms_vocal_max: float = 0.0,
     ) -> dict[str, Any]:
         """
         Executa a cascata STT tentando cada nível elegível em até `tentativas_por_provedor` (3)
@@ -389,7 +499,8 @@ class GerenciadorTranscricao:
                     pass
 
             ultimo_erro_provedor = f"Falha no provedor {provedor.nome}"
-            tentativas_este = 1 if isinstance(provedor, ProvedorGroqSTT) else max_tentativas
+            eh_groq = isinstance(provedor, ProvedorGroqSTT)
+            tentativas_este = max(2, max_tentativas) if eh_groq else max_tentativas
             for _tentativa in range(tentativas_este):
                 resultado = await self._invocar_provedor(
                     provedor,
@@ -402,6 +513,19 @@ class GerenciadorTranscricao:
                 if resultado.get("ok"):
                     provedor_efetivo = str(resultado.get("provider") or provedor.nome)
                     self._ultimo_provedor_utilizado = provedor_efetivo
+                    if bool(getattr(configuracoes, "filtro_silencio_alucinacao_ativo", True)):
+                        texto_bruto_res = str(resultado.get("text") or "")
+                        prob_sil = float(resultado.get("no_speech_prob_media") or 0.0)
+                        texto_filtrado, foi_alucinacao = filtrar_alucinacao_whisper(
+                            texto_bruto_res,
+                            no_speech_prob=prob_sil,
+                            rms_vocal_max=rms_vocal_max,
+                        )
+                        resultado["text"] = texto_filtrado
+                        if foi_alucinacao or (
+                            not texto_filtrado and int(resultado.get("segmentos_descartados") or 0) > 0
+                        ):
+                            resultado["alucinacao_filtrada"] = True
                     try:
                         from registrador_logs import registrar_evento
 
@@ -410,8 +534,10 @@ class GerenciadorTranscricao:
                             "sucesso",
                             "Transcrição concluída pelo provedor",
                             provedor=provedor_efetivo,
+                            chave=resultado.get("chave_apelido") or "",
                             arquivo=Path(caminho_audio).name,
                             took_ms=resultado.get("took_ms"),
+                            alucinacao_filtrada=bool(resultado.get("alucinacao_filtrada")),
                         )
                     except Exception:
                         pass
@@ -421,7 +547,17 @@ class GerenciadorTranscricao:
                     resultado.get("error") or f"Falha no provedor {provedor.nome}"
                 )
 
+                roteador_ativo = self._roteador_groq_ativo() if provedor.nome == "groq" else None
+                groq_ainda_livre = bool(
+                    provedor.nome == "groq"
+                    and roteador_ativo is not None
+                    and roteador_ativo.possui_chave_disponivel(escopo="stt")
+                )
+
                 if resultado.get("cota_esgotada"):
+                    # Garante a invariante: só coloca Groq em cooldown se NENHUMA chave STT estiver livre
+                    if groq_ainda_livre:
+                        continue
                     cooldown = float(resultado.get("cooldown_segundos") or 180.0)
                     self.registrar_cooldown(provedor.nome, segundos=cooldown)
                     try:
@@ -439,7 +575,9 @@ class GerenciadorTranscricao:
                         pass
                     break
 
-                if resultado.get("indisponivel"):
+                if resultado.get("indisponivel") and not groq_ainda_livre:
+                    break
+                if eh_groq and not groq_ainda_livre:
                     break
 
             erros_acumulados.append(f"{provedor.nome}: {ultimo_erro_provedor}")
@@ -501,10 +639,12 @@ class GerenciadorTranscricao:
 
         texto_acumulado = ""
         provedor_principal = "none"
+        ultima_chave_apelido = ""
         provedores_usados: list[str] = []
         tempo_total_ms = 0
         contexto_atual: Optional[str] = None
         total_partes = len(partes_validas)
+        fatias_alucinacao = 0
 
         for indice, caminho_fatia in enumerate(partes_validas):
             numero_parte = indice + 1
@@ -539,10 +679,14 @@ class GerenciadorTranscricao:
 
             provedor_fatia = str(resultado_fatia.get("provider") or provedor_principal)
             provedor_principal = provedor_fatia
+            if resultado_fatia.get("chave_apelido"):
+                ultima_chave_apelido = str(resultado_fatia["chave_apelido"])
             if provedor_fatia not in provedores_usados:
                 provedores_usados.append(provedor_fatia)
 
             trecho = (resultado_fatia.get("text") or "").strip()
+            if resultado_fatia.get("alucinacao_filtrada"):
+                fatias_alucinacao += 1
             delta = ""
             if trecho:
                 texto_acumulado, delta = extrair_delta_sobreposto(texto_acumulado, trecho)
@@ -560,10 +704,13 @@ class GerenciadorTranscricao:
                 except Exception:
                     pass
 
+        texto_final_fatias = texto_acumulado.strip()
         return {
             "ok": True,
-            "text": texto_acumulado.strip(),
+            "text": texto_final_fatias,
+            "alucinacao_filtrada": bool(not texto_final_fatias and fatias_alucinacao > 0),
             "provider": provedor_principal,
+            "chave_apelido": ultima_chave_apelido or None,
             "providers_used": provedores_usados,
             "took_ms": tempo_total_ms,
             "error": None,
@@ -618,14 +765,19 @@ class GerenciadorTranscricao:
         caminho = Path(caminho_audio)
 
         precisa_fatiar = False
+        fatiamento_ativo = bool(getattr(configuracoes, "backup_fatias_ativo", True))
+        duracao_fatia_cfg = max(
+            10.0, float(getattr(configuracoes, "duracao_fatia_segundos", DURACAO_SEGMENTO_SEGUNDOS) or DURACAO_SEGMENTO_SEGUNDOS)
+        )
+        limiar_fatiar = max(DURACAO_MAXIMA_UNICA_SEGUNDOS, duracao_fatia_cfg + 5.0)
         try:
             if caminho.exists() and caminho.stat().st_size > TAMANHO_MAXIMO_UNICO_BYTES:
                 precisa_fatiar = True
-            elif caminho.exists():
+            elif fatiamento_ativo and caminho.exists():
                 import soundfile as sf
 
                 info = sf.info(str(caminho))
-                if float(info.duration or 0.0) > DURACAO_MAXIMA_UNICA_SEGUNDOS:
+                if float(info.duration or 0.0) > limiar_fatiar:
                     precisa_fatiar = True
         except Exception:
             precisa_fatiar = False

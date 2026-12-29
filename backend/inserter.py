@@ -62,7 +62,12 @@ class InseridorTexto:
     def __init__(self) -> None:
         self._ultimo_horario_insercao = 0.0
 
-    def inserir_texto(self, texto: str, metodo: Optional[str] = None) -> bool:
+    def inserir_texto(
+        self,
+        texto: str,
+        metodo: Optional[str] = None,
+        forcar_espaco_inicial: bool = False,
+    ) -> bool:
         """Insere o texto na posição atual do cursor respeitando o método configurado."""
         if not texto or not texto.strip():
             return False
@@ -82,7 +87,7 @@ class InseridorTexto:
             agora = time.time()
             texto_formatado = texto.strip()
 
-            if (agora - self._ultimo_horario_insercao < 60.0) and adicionar_no_cursor:
+            if (forcar_espaco_inicial or (agora - self._ultimo_horario_insercao < 60.0)) and adicionar_no_cursor:
                 if texto_formatado and texto_formatado[0] not in " .,!?;:\n\t":
                     texto_formatado = " " + texto_formatado
 
@@ -121,9 +126,10 @@ class InseridorTexto:
 
         try:
             pyperclip.copy(texto)
-            time.sleep(0.08)
+            time.sleep(0.04)
 
             _disparar_cmd_v_quartz()
+            # Espera segura para apps Chromium/Electron (Chrome, VS Code, Slack) consumirem Cmd+V antes de restaurar
             time.sleep(0.15)
 
             self._ultimo_horario_insercao = time.time()

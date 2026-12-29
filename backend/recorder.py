@@ -1,3 +1,4 @@
+import math
 import os
 import queue
 import threading
@@ -17,17 +18,237 @@ CANAIS_PADRAO = 1
 TIPO_AMOSTRA = "int16"
 LIMIAR_FALA_SILENCIO = 400
 NUMERO_BANDAS_VOZ = 13
+COEFICIENTE_PRE_ENFASE_VOZ = 0.95
+INTERVALO_MINIMO_FFT_SEGUNDOS = 1.0 / 30.0  # 30 Hz (otimização de CPU na captura)
+_CACHE_FILTROS_VOCAIS: dict[int, tuple[Any, Any]] = {}
+
+
+def _obter_filtros_banda_vocal(taxa_amostragem: int) -> Optional[tuple[Any, Any]]:
+    """Cacheia coeficientes Butterworth 2ª ordem (350–3400 Hz + passa-alta 350 Hz) por taxa."""
+    taxa_int = max(8000, int(taxa_amostragem or TAXA_AMOSTRAGEM_PADRAO))
+    existente = _CACHE_FILTROS_VOCAIS.get(taxa_int)
+    if existente is not None:
+        return existente
+    try:
+        from scipy.signal import butter
+
+        nyquist = taxa_int * 0.5
+        corte_alto = min(3400.0, nyquist * 0.92)
+        corte_baixo = min(350.0, corte_alto * 0.4)
+        sos_banda = butter(2, [corte_baixo, corte_alto], btype="bandpass", fs=taxa_int, output="sos")
+        sos_alta = butter(2, corte_baixo, btype="highpass", fs=taxa_int, output="sos")
+        par = (sos_banda, sos_alta)
+        _CACHE_FILTROS_VOCAIS[taxa_int] = par
+        return par
+    except Exception:
+        return None
+
+
+def _aplicar_pre_enfase_vocal(
+    sinal: np.ndarray, taxa_amostragem: int = TAXA_AMOSTRAGEM_PADRAO
+) -> np.ndarray:
+    """
+    Isola a banda vocal humana (350–3400 Hz, Butterworth 2ª ordem invariante a 16/48 kHz),
+    eliminando zumbido grave (<350 Hz) e chiado agudo (>3400 Hz) sem atenuar formantes vocais.
+    """
+    vetor = np.asarray(sinal, dtype=np.float32).reshape(-1)
+    if vetor.size == 0:
+        return vetor
+    vetor = vetor - float(np.mean(vetor))
+    if vetor.size < 8:
+        return vetor
+    filtros = _obter_filtros_banda_vocal(taxa_amostragem)
+    if filtros is not None:
+        try:
+            from scipy.signal import sosfilt
+
+            return np.asarray(sosfilt(filtros[0], vetor), dtype=np.float32)
+        except Exception:
+            pass
+    # Fallback sem scipy: passa-alta de 1ª ordem ajustada à taxa de amostragem
+    coef = math.exp(-2.0 * math.pi * 350.0 / float(max(8000, int(taxa_amostragem or TAXA_AMOSTRAGEM_PADRAO))))
+    filtrado = np.empty_like(vetor)
+    filtrado[0] = 0.0
+    filtrado[1:] = vetor[1:] - coef * vetor[:-1]
+    return filtrado
+
+
+def _calcular_razao_espectral_vocal(
+    sinal_bruto: np.ndarray, sinal_vocal: np.ndarray, taxa_amostragem: int
+) -> float:
+    """
+    Calcula fração de energia na banda vocal (350–3400 Hz) frente a toda energia >350 Hz.
+    Fala humana concentra >= 0.72 na banda vocal; ruído branco de banda larga fica em ~0.42.
+    """
+    if sinal_bruto.size < 32 or sinal_vocal.size != sinal_bruto.size:
+        return 1.0
+    filtros = _obter_filtros_banda_vocal(taxa_amostragem)
+    if filtros is None:
+        return 1.0
+    try:
+        from scipy.signal import sosfilt
+
+        vetor = sinal_bruto - float(np.mean(sinal_bruto))
+        sinal_acima = np.asarray(sosfilt(filtros[1], vetor), dtype=np.float32)
+        energia_vocal = float(np.mean(sinal_vocal.astype(np.float64) ** 2))
+        energia_acima = float(np.mean(sinal_acima.astype(np.float64) ** 2))
+        if energia_acima <= 1e-6:
+            return 0.0
+        return min(1.5, energia_vocal / energia_acima)
+    except Exception:
+        return 1.0
+
+
+def _calcular_rms_janelado_vocal(
+    amostras: np.ndarray,
+    taxa_amostragem: int,
+    janela_ms: float = 20.0,
+    passo_ms: float = 10.0,
+    sinal_vocal_pronto: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Calcula RMS por janela deslizante na banda vocal (350–3400 Hz)."""
+    sinal_vocal = (
+        sinal_vocal_pronto
+        if sinal_vocal_pronto is not None
+        else _aplicar_pre_enfase_vocal(amostras, taxa_amostragem=taxa_amostragem)
+    )
+    if sinal_vocal.size == 0 or taxa_amostragem <= 0:
+        return np.array([], dtype=np.float64)
+    janela = max(32, int(taxa_amostragem * (janela_ms / 1000.0)))
+    passo = max(16, int(taxa_amostragem * (passo_ms / 1000.0)))
+    if sinal_vocal.size < janela:
+        rms_unico = float(np.sqrt(np.mean(sinal_vocal * sinal_vocal)))
+        return np.array([rms_unico], dtype=np.float64)
+    num_quadros = 1 + ((sinal_vocal.size - janela) // passo)
+    soma_quad = np.concatenate(([0.0], np.cumsum(sinal_vocal.astype(np.float64) ** 2)))
+    inicios = np.arange(num_quadros) * passo
+    fins = inicios + janela
+    energia = (soma_quad[fins] - soma_quad[inicios]) / float(janela)
+    return np.sqrt(np.maximum(0.0, energia))
+
+
+def possui_fala_real(
+    amostras: np.ndarray,
+    taxa_amostragem: int = TAXA_AMOSTRAGEM_PADRAO,
+    duracao_minima_fala_ms: int = 140,
+) -> tuple[bool, dict[str, Any]]:
+    """
+    Detector acústico de fala real (Camada 1 anti-alucinação):
+    - Isola a banda vocal (350–3400 Hz, Butterworth invariante a 16/48 kHz), removendo zumbido
+      de baixa frequência (<350 Hz) e chiado de alta frequência (>3400 Hz);
+    - Separa fala baixa/contínua de ruído branco estacionário via razão espectral vocal;
+    - Exige >= 140 ms acumulados e pico contíguo >= 60 ms, rejeitando silêncio, ventilador
+      e cliques isolados de teclado.
+    """
+    if amostras is None or taxa_amostragem <= 0:
+        return False, {"motivo": "audio_vazio", "ms_ativos": 0, "rms_vocal_max": 0.0}
+    sinal = np.asarray(amostras, dtype=np.float32).reshape(-1)
+    if sinal.size < max(32, int(taxa_amostragem * 0.12)):
+        return False, {"motivo": "audio_muito_curto", "ms_ativos": 0, "rms_vocal_max": 0.0}
+
+    sinal_vocal = _aplicar_pre_enfase_vocal(sinal, taxa_amostragem=taxa_amostragem)
+    rms = _calcular_rms_janelado_vocal(
+        sinal, taxa_amostragem, janela_ms=20.0, passo_ms=10.0, sinal_vocal_pronto=sinal_vocal
+    )
+    if rms.size == 0:
+        return False, {"motivo": "sem_janelas", "ms_ativos": 0, "rms_vocal_max": 0.0}
+
+    p10, p50, p90 = [float(v) for v in np.percentile(rms, [10, 50, 90])]
+    rms_max = float(np.max(rms))
+    razao_vocal = _calcular_razao_espectral_vocal(sinal, sinal_vocal, taxa_amostragem)
+
+    # Piso mínimo calibrado em 350–3400 Hz (rejeita silêncio ambiente do MacBook <=266 e aceita fala baixa >=315)
+    if rms_max < 275.0:
+        return False, {
+            "motivo": "silencio_ou_ruido_baixo",
+            "ms_ativos": 0,
+            "maior_trecho_ms": 0,
+            "rms_vocal_p10": round(p10, 1),
+            "rms_vocal_p90": round(p90, 1),
+            "rms_vocal_max": round(rms_max, 1),
+            "razao_vocal": round(razao_vocal, 2),
+            "limiar": 275.0,
+        }
+
+    razao_modulacao = p90 / max(p10, 1.0)
+    # Sinal quase estacionário: distingue fala contínua curta (push-to-talk) de ruído branco/ventilador
+    if razao_modulacao < 1.45:
+        if razao_vocal < 0.68:
+            return False, {
+                "motivo": "ruido_estacionario_banda_larga",
+                "ms_ativos": 0,
+                "maior_trecho_ms": 0,
+                "rms_vocal_p10": round(p10, 1),
+                "rms_vocal_p90": round(p90, 1),
+                "rms_vocal_max": round(rms_max, 1),
+                "razao_vocal": round(razao_vocal, 2),
+                "limiar": 275.0,
+            }
+        # Fala contínua sem pausas nas pontas (ex.: push-to-talk de 0.5–0.8s)
+        limiar = 260.0
+    else:
+        piso_base = min(p10, 170.0)
+        limiar = max(275.0, piso_base * 1.90)
+
+    ativos = rms >= limiar
+    ms_acumulados_validos = 0
+    maior_segmento_ms = 0
+    atual = 0
+    for eh_ativo in ativos:
+        if eh_ativo:
+            atual += 10
+        else:
+            if atual >= 40:
+                ms_acumulados_validos += atual
+                if atual > maior_segmento_ms:
+                    maior_segmento_ms = atual
+            atual = 0
+    if atual >= 40:
+        ms_acumulados_validos += atual
+        if atual > maior_segmento_ms:
+            maior_segmento_ms = atual
+
+    tem_fala = (
+        ms_acumulados_validos >= int(duracao_minima_fala_ms)
+        and maior_segmento_ms >= 60
+    )
+    return tem_fala, {
+        "motivo": "fala_detectada" if tem_fala else "sem_energia_vocal_sustentada",
+        "ms_ativos": ms_acumulados_validos,
+        "maior_trecho_ms": maior_segmento_ms,
+        "rms_vocal_p10": round(p10, 1),
+        "rms_vocal_p90": round(p90, 1),
+        "rms_vocal_max": round(rms_max, 1),
+        "razao_vocal": round(razao_vocal, 2),
+        "limiar": round(limiar, 1),
+    }
+
+
+def arquivo_possui_fala_real(caminho_audio: Path) -> tuple[bool, dict[str, Any]]:
+    """Lê um arquivo OGG/WAV e verifica se há fala humana real antes de enviar ao STT."""
+    caminho = Path(caminho_audio)
+    if not caminho.exists() or caminho.stat().st_size == 0:
+        return False, {"motivo": "arquivo_inexistente", "ms_ativos": 0, "rms_vocal_max": 0.0}
+    try:
+        import soundfile as sf
+
+        amostras, taxa = sf.read(str(caminho), dtype="int16", always_2d=False)
+        return possui_fala_real(amostras, int(taxa or TAXA_AMOSTRAGEM_PADRAO))
+    except Exception:
+        # Em caso de erro de leitura (ex.: arquivo sintético em teste), não bloqueia o STT
+        return True, {"motivo": "leitura_indisponivel_fallback", "ms_ativos": 0, "rms_vocal_max": 0.0}
 
 
 def encontrar_ponto_corte_pausa(
     amostras: np.ndarray,
     taxa_amostragem: int,
     piso_ruido: float = 150.0,
-    duracao_minima_pausa_ms: int = 120,
+    duracao_minima_pausa_ms: int = 110,
 ) -> Optional[int]:
     """
-    Detecta o último vale de silêncio/pausa natural entre palavras (VAD por energia RMS)
-    para evitar cortar uma palavra no meio ao fatiar o áudio próximo de 30s.
+    VAD v2 calibrado em banda vocal (pré-ênfase passa-alta removendo zumbido <250 Hz):
+    detecta o último vale de silêncio/pausa natural entre palavras para evitar cortar uma
+    palavra no meio ao fatiar o áudio.
 
     Retorna o índice em amostras relativo ao início de `amostras`, ou `None` quando o
     trecho for uniforme/contínuo sem pausa identificável (mantendo corte + overlap 1s).
@@ -44,25 +265,18 @@ def encontrar_ponto_corte_pausa(
     if sinal.size <= janela:
         return None
 
-    num_quadros = 1 + ((sinal.size - janela) // passo)
+    rms_blocos = _calcular_rms_janelado_vocal(sinal, taxa_amostragem, janela_ms=20.0, passo_ms=10.0)
+    num_quadros = int(rms_blocos.size)
     if num_quadros < 10:
         return None
 
-    # Cálculo vetorizado de RMS por janela deslizante de 20ms (passo 10ms)
-    soma_quad = np.concatenate(([0.0], np.cumsum(sinal * sinal, dtype=np.float64)))
-    inicios = np.arange(num_quadros) * passo
-    fins = inicios + janela
-    energia_media = (soma_quad[fins] - soma_quad[inicios]) / float(janela)
-    rms_blocos = np.sqrt(np.maximum(0.0, energia_media))
-
-    p05 = float(np.percentile(rms_blocos, 5))
-    p75 = float(np.percentile(rms_blocos, 75))
-    limiar_pausa = max(float(piso_ruido) * 1.45, p05 * 1.65, 110.0)
+    p05, p75, p90 = [float(v) for v in np.percentile(rms_blocos, [5, 75, 90])]
 
     # Trecho uniforme (ruído constante ou onda senoidal contínua): não força corte artificial
-    if p75 <= limiar_pausa * 1.15 or p05 >= p75 * 0.72:
+    if p90 <= max(p05 * 1.45, 40.0) or p05 >= p75 * 0.80:
         return None
 
+    limiar_pausa = max(p05 * 1.45, p05 + (p75 - p05) * 0.25)
     min_janelas = max(3, int(duracao_minima_pausa_ms // 10))
     eh_pausa = rms_blocos <= limiar_pausa
 
@@ -84,8 +298,8 @@ def encontrar_ponto_corte_pausa(
         meio_quadro = (ultimo_vale[0] + ultimo_vale[1]) // 2
         return min(sinal.size - 1, int(meio_quadro * passo + janela // 2))
 
-    # Contingência: micro-pausa de 60ms com menor energia RMS na segunda metade
-    tam_micro = 6
+    # Contingência: micro-pausa de 70ms com menor energia vocal na segunda metade
+    tam_micro = 7
     inicio_metade = num_quadros // 2
     if (num_quadros - inicio_metade) >= tam_micro:
         medias_micro = np.convolve(
@@ -94,7 +308,7 @@ def encontrar_ponto_corte_pausa(
             mode="valid",
         )
         indice_rel = int(np.argmin(medias_micro))
-        if float(medias_micro[indice_rel]) <= p75 * 0.42:
+        if float(medias_micro[indice_rel]) <= p05 + (p75 - p05) * 0.35:
             quadro_centro = inicio_metade + indice_rel + (tam_micro // 2)
             return min(sinal.size - 1, int(quadro_centro * passo + janela // 2))
 
@@ -287,6 +501,11 @@ def salvar_arquivo_audio(
     """
     caminho_destino = Path(caminho_destino)
     caminho_destino.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if not caminho_destino.parent.is_symlink():
+            os.chmod(caminho_destino.parent, 0o700)
+    except Exception:
+        pass
 
     caminho_ogg = (
         caminho_destino.with_suffix(".ogg")
@@ -326,6 +545,11 @@ def salvar_arquivo_audio(
                     arquivo_ogg.write(dados_audio[inicio : inicio + bloco_amostras])
 
         os.replace(caminho_temporario, caminho_ogg)
+        try:
+            if not caminho_ogg.is_symlink():
+                os.chmod(caminho_ogg, 0o600)
+        except Exception:
+            pass
         return caminho_ogg
     except Exception:
         caminho_wav = caminho_destino.with_suffix(".wav")
@@ -347,6 +571,11 @@ def salvar_arquivo_audio(
             for inicio in range(0, len(dados_pcm16), bloco_wav):
                 arquivo_wav.writeframes(dados_pcm16[inicio : inicio + bloco_wav].tobytes())
         os.replace(caminho_wav_tmp, caminho_wav)
+        try:
+            if not caminho_wav.is_symlink():
+                os.chmod(caminho_wav, 0o600)
+        except Exception:
+            pass
         return caminho_wav
 
 
@@ -386,6 +615,7 @@ class GravadorAudio:
 
         # Envelope suave de nível acústico, piso de ruído adaptativo e bandas FFT reais
         self._ultimo_instante_fala: float = 0.0
+        self._ultimo_instante_fft: float = 0.0
         self.nivel_atual: float = 0.0
         self.bandas_voz: list[float] = [0.0] * NUMERO_BANDAS_VOZ
         self._piso_ruido: float = 140.0
@@ -729,48 +959,56 @@ class GravadorAudio:
                     novo_nivel = (self.nivel_atual * 0.74) + (nivel_bruto * 0.26)
                     self.nivel_atual = 0.0 if novo_nivel < 0.004 else novo_nivel
 
-                # Extração real do espectro de voz em 13 bandas logarítmicas (FFT)
+                # Decaimento instantâneo das barras em silêncio (O(13) sem FFT) e extração FFT
+                # em 13 bandas logarítmicas limitada a 30 Hz durante fala contínua (economia de CPU).
                 if nivel_bruto <= 0.01:
-                    self.bandas_voz = [
-                        0.0 if (valor * 0.62) < 0.008 else (valor * 0.62)
-                        for valor in self.bandas_voz
-                    ]
-                elif len(sinal) >= 64:
-                    tamanho_fft = len(sinal)
-                    janela = np.hanning(tamanho_fft)
-                    espectro = np.abs(np.fft.rfft(sinal * janela))
-                    faixas = self._obter_bordas_bandas_fft(
-                        tamanho_fft, int(self._taxa_captura_ativa or self.taxa_amostragem)
-                    )
-                    divisor_base = max(1.0, float(tamanho_fft) * 110.0)
-                    novas_bandas: list[float] = []
-                    for idx, (ini, fim) in enumerate(faixas):
-                        segmento = espectro[ini:fim]
-                        mag = float(np.sqrt(np.mean(segmento * segmento))) if len(segmento) > 0 else 0.0
-                        # Compensação crescente para destacar médios e agudos da fala humana
-                        ganho_banda = 1.0 + (idx / float(max(1, NUMERO_BANDAS_VOZ - 1))) * 1.6
-                        alvo = min(1.0, ((mag * ganho_banda) / divisor_base) ** 0.60)
-                        if idx == 0:
-                            alvo = max(alvo, nivel_bruto * 0.72)
-                        atual = self.bandas_voz[idx]
-                        suavizado = (atual * 0.30 + alvo * 0.70) if alvo > atual else (atual * 0.72 + alvo * 0.28)
-                        novas_bandas.append(0.0 if suavizado < 0.008 else min(1.0, suavizado))
-                    self.bandas_voz = novas_bandas
+                    if any(self.bandas_voz):
+                        self.bandas_voz = [
+                            0.0 if (valor * 0.62) < 0.008 else (valor * 0.62)
+                            for valor in self.bandas_voz
+                        ]
                 else:
-                    # Fallback para blocos curtos (<64 amostras): distribui energia real nas bandas centrais
-                    self.bandas_voz = [
-                        max(0.0, min(1.0, nivel_bruto * max(0.25, 1.0 - idx * 0.06)))
-                        for idx in range(NUMERO_BANDAS_VOZ)
-                    ]
+                    agora_fft = time.monotonic()
+                    salto_de_silencio = nivel_bruto > 0.05 and not any(self.bandas_voz)
+                    if salto_de_silencio or (agora_fft - self._ultimo_instante_fft) >= INTERVALO_MINIMO_FFT_SEGUNDOS:
+                        self._ultimo_instante_fft = agora_fft
+                        if len(sinal) >= 64:
+                            tamanho_fft = len(sinal)
+                            janela = np.hanning(tamanho_fft)
+                            espectro = np.abs(np.fft.rfft(sinal * janela))
+                            faixas = self._obter_bordas_bandas_fft(
+                                tamanho_fft, int(self._taxa_captura_ativa or self.taxa_amostragem)
+                            )
+                            divisor_base = max(1.0, float(tamanho_fft) * 110.0)
+                            novas_bandas: list[float] = []
+                            for idx, (ini, fim) in enumerate(faixas):
+                                segmento = espectro[ini:fim]
+                                mag = float(np.sqrt(np.mean(segmento * segmento))) if len(segmento) > 0 else 0.0
+                                # Compensação crescente para destacar médios e agudos da fala humana
+                                ganho_banda = 1.0 + (idx / float(max(1, NUMERO_BANDAS_VOZ - 1))) * 1.6
+                                alvo = min(1.0, ((mag * ganho_banda) / divisor_base) ** 0.60)
+                                if idx == 0:
+                                    alvo = max(alvo, nivel_bruto * 0.72)
+                                atual = self.bandas_voz[idx]
+                                suavizado = (atual * 0.30 + alvo * 0.70) if alvo > atual else (atual * 0.72 + alvo * 0.28)
+                                novas_bandas.append(0.0 if suavizado < 0.008 else min(1.0, suavizado))
+                            self.bandas_voz = novas_bandas
+                        else:
+                            # Fallback para blocos curtos (<64 amostras): distribui energia real nas bandas centrais
+                            self.bandas_voz = [
+                                max(0.0, min(1.0, nivel_bruto * max(0.25, 1.0 - idx * 0.06)))
+                                for idx in range(NUMERO_BANDAS_VOZ)
+                            ]
 
                 if pico >= LIMIAR_FALA_SILENCIO:
                     self._ultimo_instante_fala = time.time()
             except Exception:
                 pass
 
-    def _laco_supervisor(self) -> None:
+    def _laco_supervisor(self, evento_parada: Optional[threading.Event] = None) -> None:
         """Monitora fatiamento contínuo em segundo plano e parada automática por silêncio."""
-        while not self._evento_parar_supervisor.wait(timeout=1.0):
+        ev = evento_parada or self._evento_parar_supervisor
+        while not ev.wait(timeout=1.0):
             if not self._esta_gravando:
                 break
             self._verificar_gravacao_fatia()
@@ -889,9 +1127,13 @@ class GravadorAudio:
             return
 
         segundos_inicio = max(1, int(configuracoes.inicio_fatias_segundos or 60))
-        segundos_fatia = max(1, int(configuracoes.duracao_fatia_segundos or 30))
-        usar_corte_pausa = bool(
-            getattr(configuracoes, "corte_inteligente_pausa_ativo", True)
+        segundos_fatia = max(1, int(configuracoes.duracao_fatia_segundos or 60))
+        modo_verificador = str(
+            getattr(configuracoes, "modo_verificador_continuidade", "decision_api") or "decision_api"
+        ).lower()
+        usar_corte_pausa = (
+            bool(getattr(configuracoes, "corte_inteligente_pausa_ativo", True))
+            and modo_verificador != "corte_seco"
         )
         janela_busca_seg = float(
             getattr(configuracoes, "janela_busca_pausa_segundos", 6.0) or 0.0
@@ -972,6 +1214,11 @@ class GravadorAudio:
                 indice_atual = self._indice_fatia
                 self._indice_fatia += 1
                 id_sessao = self._id_sessao or f"sessao_{int(time.time())}"
+                # Enfileira dentro da trava para impedir corrida de perda de fatia com parar()/cancelar()
+                self._garantir_trabalhador_escrita_fatias()
+                self._fila_escrita_fatias.put(
+                    (quadros_novos, taxa_captura, indice_atual, id_sessao)
+                )
                 tarefas_escrita.append(
                     (
                         quadros_novos,
@@ -987,10 +1234,9 @@ class GravadorAudio:
         if not tarefas_escrita:
             return
 
-        self._garantir_trabalhador_escrita_fatias()
         for (
-            quadros_novos,
-            taxa_captura,
+            _quadros_novos,
+            _taxa_captura,
             indice_atual,
             id_sessao,
             corte_em_pausa,
@@ -1013,9 +1259,6 @@ class GravadorAudio:
                 )
             except Exception:
                 pass
-            self._fila_escrita_fatias.put(
-                (quadros_novos, taxa_captura, indice_atual, id_sessao)
-            )
 
     def iniciar(self, id_sessao: Optional[str] = None) -> tuple[bool, str]:
         """Inicia a captura do microfone com suporte a contingência de taxa de amostragem."""
@@ -1049,7 +1292,10 @@ class GravadorAudio:
             self.nivel_atual = 0.0
             self.bandas_voz = [0.0] * NUMERO_BANDAS_VOZ
             self._piso_ruido = 140.0
-            self._evento_parar_supervisor.clear()
+            # Evento exclusivo desta sessão impede que duas supervisoras coexistam entre gravações consecutivas
+            self._evento_parar_supervisor.set()
+            evento_sessao = threading.Event()
+            self._evento_parar_supervisor = evento_sessao
 
             try:
                 import sounddevice as sd
@@ -1094,7 +1340,9 @@ class GravadorAudio:
                 self._dispositivo_ativo_nome = nome_dispositivo
 
                 self._thread_supervisora = threading.Thread(
-                    target=self._laco_supervisor, daemon=True
+                    target=self._laco_supervisor,
+                    args=(evento_sessao,),
+                    daemon=True,
                 )
                 self._thread_supervisora.start()
                 try:
@@ -1137,6 +1385,7 @@ class GravadorAudio:
     ) -> dict:
         """Encerra a gravação, consolida e reamostra o áudio para 16 kHz e limpa fatias temporárias."""
         self._evento_parar_supervisor.set()
+        thread_sup_encerrar = None
 
         with self._trava:
             if not self._esta_gravando:
@@ -1144,6 +1393,8 @@ class GravadorAudio:
                 return {"ok": False, "reason": "Não estava gravando"}
 
             self._esta_gravando = False
+            thread_sup_encerrar = self._thread_supervisora
+            self._thread_supervisora = None
             self.nivel_atual = 0.0
             self.bandas_voz = [0.0] * NUMERO_BANDAS_VOZ
             duracao_ms = int((time.time() - self._instante_inicio) * 1000)
@@ -1171,6 +1422,13 @@ class GravadorAudio:
             ja_tem_fatias = self._indice_fatia > 0
             indice_fatia_residual = self._indice_fatia
             self._quadros = []
+
+        if (
+            thread_sup_encerrar is not None
+            and thread_sup_encerrar.is_alive()
+            and thread_sup_encerrar is not threading.current_thread()
+        ):
+            thread_sup_encerrar.join(timeout=1.5)
 
         # Aguarda flush pendente das fatias antes de consolidar
         if self._thread_escrita_fatias is not None and self._thread_escrita_fatias.is_alive():
@@ -1247,9 +1505,18 @@ class GravadorAudio:
             caminho_destino = Path(caminho_destino)
             caminho_destino.parent.mkdir(parents=True, exist_ok=True)
 
+        t_ogg_ini = time.perf_counter()
         caminho_final = salvar_arquivo_audio(
             dados_audio, caminho_destino, self.taxa_amostragem
         )
+        try:
+            from metricas_desempenho import coletor_desempenho
+
+            coletor_desempenho.registrar_etapa(
+                "codificar_ogg", (time.perf_counter() - t_ogg_ini) * 1000.0
+            )
+        except Exception:
+            pass
 
         if (
             limpar_fatias
@@ -1268,6 +1535,16 @@ class GravadorAudio:
         amplitude_media = (
             float(np.mean(np.abs(dados_audio))) if len(dados_audio) > 0 else 0.0
         )
+        filtro_alucinacao_ativo = bool(
+            getattr(configuracoes, "filtro_silencio_alucinacao_ativo", True)
+        )
+        if filtro_alucinacao_ativo:
+            fala_real, metricas_fala = possui_fala_real(dados_audio, self.taxa_amostragem)
+            eh_silencio = (amplitude_maxima < 150) or (not fala_real)
+        else:
+            fala_real = amplitude_maxima >= 150
+            metricas_fala = {"motivo": "filtro_desativado", "ms_ativos": 0, "rms_vocal_max": 0.0}
+            eh_silencio = amplitude_maxima < 150
 
         return {
             "ok": True,
@@ -1276,7 +1553,9 @@ class GravadorAudio:
             "samples": len(dados_audio),
             "max_amplitude": amplitude_maxima,
             "mean_amplitude": amplitude_media,
-            "is_silent": amplitude_maxima < 150,
+            "is_silent": eh_silencio,
+            "fala_detectada": fala_real,
+            "metricas_fala": metricas_fala,
             "chunks_count": len(fatias_gravadas),
             "chunks_paths": [str(caminho) for caminho in fatias_gravadas],
         }

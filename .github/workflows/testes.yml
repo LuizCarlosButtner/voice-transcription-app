@@ -1,0 +1,81 @@
+name: Testes Automatizados e Qualidade
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  testes-macos:
+    name: Pytest + Frontend JS + Conformidade PT-BR (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Clonar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Configurar Node.js para checagem de sintaxe do frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar dependências Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Verificar sintaxe JavaScript do Painel Web
+        run: node --check frontend/js/app.js
+
+      - name: Verificar ausência de chaves vazadas e caminhos pessoais nos arquivos versionados
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+
+          padroes = [
+              re.compile(r"gsk_[A-Za-z0-9]{20,}"),
+              re.compile(r"AQ\.[A-Za-z0-9._-]{24,}"),
+              re.compile(r"AIza[0-9A-Za-z_-]{35}"),
+              re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+              re.compile(r"/Users/[A-Za-z0-9._-]+/"),
+              re.compile(r"\.gemini/antigravity"),
+          ]
+          ignorados = {".git", "venv", ".venv", "__pycache__", ".pytest_cache", "VoiceTranscription.app"}
+          achados = []
+          for caminho in pathlib.Path(".").rglob("*"):
+              if any(p in ignorados for p in caminho.parts) or not caminho.is_file():
+                  continue
+              if caminho.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".icns", ".ogg", ".wav", ".db"}:
+                  continue
+              if caminho.as_posix().startswith("tests/") or caminho.as_posix() == ".github/workflows/testes.yml":
+                  continue
+              try:
+                  texto = caminho.read_text(encoding="utf-8", errors="ignore")
+              except Exception:
+                  continue
+              for pat in padroes:
+                  if pat.search(texto):
+                      achados.append(f"{caminho}: padrão {pat.pattern}")
+          if achados:
+              print("Possíveis segredos ou caminhos pessoais detectados:\n" + "\n".join(achados))
+              sys.exit(1)
+          print("Varredura de segredos e caminhos pessoais concluída: 0 ocorrências.")
+          PY
+
+      - name: Executar suíte completa de testes (incluindo roteamento BYOK, segurança e PT-BR)
+        env:
+          GROQ_API_KEY: ""
+          GEMINI_API_KEY: ""
+        run: pytest -v

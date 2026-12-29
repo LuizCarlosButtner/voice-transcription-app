@@ -20,11 +20,11 @@
         </div>
         <div>
           <h1 class="marca-titulo">Voice Transcription</h1>
-          <p class="marca-sub">macOS · v3.0</p>
+          <p class="marca-sub">macOS · v3.1</p>
         </div>
       </div>
 
-      <nav class="sidebar-nav" role="tablist" aria-label="Seções do painel">
+      <nav class="sidebar-nav" role="tablist" aria-label="Seções do painel" aria-orientation="vertical">
         <button type="button" class="tab-btn active" role="tab" id="aba-btn-estudio" aria-selected="true" aria-controls="tab-studio" data-tab="tab-studio">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
             <path d="M12 3v18M8 7v10M4 10v4M16 7v10M20 10v4"/>
@@ -53,6 +53,15 @@
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           <span>Preferências</span>
+        </button>
+
+        <button type="button" class="tab-btn" role="tab" id="aba-btn-notificacoes" aria-selected="false" aria-controls="tab-notifications" data-tab="tab-notifications" tabindex="-1">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span>Alertas</span>
+          <span class="tab-counter badge-sino-zero" id="tab-notifications-count">0</span>
         </button>
 
         <button type="button" class="tab-btn" role="tab" id="aba-btn-sobre" aria-selected="false" aria-controls="tab-about" data-tab="tab-about" tabindex="-1">
@@ -87,7 +96,7 @@
         <div class="cabecalho-pagina">
           <div>
             <h2>Estúdio de voz</h2>
-            <p class="descricao-pagina">Ondas brancas em tempo real, fatiamento automático de 30s (±1s) e contingência local imediata.</p>
+            <p class="descricao-pagina">Ondas brancas em tempo real, fatiamento configurável (30s–5 min, padrão 1 min) e contingência local imediata.</p>
           </div>
           <div class="mode-indicator" id="mode-indicator-badge">
             Modo: <strong>Híbrido</strong>
@@ -245,7 +254,7 @@
 
           <div class="form-row-3 controles-rapidos-toast">
             <div class="form-group">
-              <label for="rapido-formato-recuperacao">Recuperação pós-fala (40s)</label>
+              <label for="rapido-formato-recuperacao">Recuperação pós-fala (30s / 60s)</label>
               <select id="rapido-formato-recuperacao" class="form-select">
                 <option value="toast">Somente Toast com barra %</option>
                 <option value="bolha">Bolha circular clássica</option>
@@ -270,18 +279,65 @@
           </div>
         </div>
 
-        <!-- Streaming progressivo rápido no estúdio -->
-        <div class="translation-feature-bar" id="barra-streaming-rapido">
-          <div>
-            <label for="toggle-streaming-rapido" class="translation-title">Streaming por fatias em tempo real</label>
-            <p class="translation-subtitle" id="descricao-streaming-rapido">Transcreve cada bloco de 30s enquanto você ainda fala e já insere o texto no input sem esperar terminar.</p>
+        <!-- Galeria de Animações de Inserção no Cursor (Raio + Personagens) -->
+        <div class="painel-secao" id="secao-animacoes-insercao">
+          <div class="secao-cabecalho">
+            <div>
+              <h3>Animação de inserção no cursor</h3>
+              <p class="secao-dica">Dispara no instante exato da colagem (com o toast ainda na tela), apontando diretamente para o campo de texto.</p>
+            </div>
+            <div class="acoes-cabecalho">
+              <select id="select-intensidade-animacao" class="form-select form-select-compacto" aria-label="Intensidade da animação de inserção">
+                <option value="sutil">Intensidade: Sutil</option>
+                <option value="normal">Intensidade: Normal</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-testar-animacao-insercao">Testar no input</button>
+            </div>
           </div>
-          <div class="translation-switch-wrapper">
-            <span class="switch-status-text" id="streaming-status-text">Ativado</span>
-            <label class="switch" for="toggle-streaming-rapido">
-              <input type="checkbox" id="toggle-streaming-rapido" name="progressive_insertion_enabled" aria-describedby="descricao-streaming-rapido" checked>
-              <span class="slider" aria-hidden="true"></span>
-            </label>
+          <div class="galeria-animacoes-insercao" id="galeria-animacoes-insercao" role="group" aria-label="Escolher personagem da animação de inserção">
+            <p class="descricao-pagina">Carregando galeria de animações...</p>
+          </div>
+        </div>
+
+        <!-- Streaming progressivo rápido + Slider de Tamanho das Fatias (30s–5min) -->
+        <div class="painel-secao" id="barra-streaming-rapido">
+          <div class="secao-cabecalho">
+            <div>
+              <label for="toggle-streaming-rapido" class="translation-title">Streaming por fatias em tempo real</label>
+              <p class="translation-subtitle" id="descricao-streaming-rapido">Arraste o slider de 30s a 5 min. Abaixo de 30s desliga automaticamente; ao religar, volta para 1 minuto.</p>
+            </div>
+            <div class="translation-switch-wrapper">
+              <span class="switch-status-text" id="streaming-status-text">Ativado</span>
+              <label class="switch" for="toggle-streaming-rapido">
+                <input type="checkbox" id="toggle-streaming-rapido" name="progressive_insertion_enabled" aria-describedby="descricao-streaming-rapido" checked>
+                <span class="slider" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="bloco-slider-fatias">
+            <div class="slider-fatias-topo">
+              <label for="slider-tamanho-fatia">Tamanho das fatias</label>
+              <strong class="slider-fatias-valor" id="slider-tamanho-fatia-valor">1 min (60s)</strong>
+            </div>
+            <input
+              type="range"
+              id="slider-tamanho-fatia"
+              class="controle-range-moderno"
+              min="0"
+              max="300"
+              step="15"
+              value="60"
+              aria-valuetext="1 minuto (60 segundos)"
+            >
+            <div class="slider-fatias-marcas" aria-hidden="true">
+              <span>Desligado</span>
+              <span>30s</span>
+              <span>1 min</span>
+              <span>2 min</span>
+              <span>3 min</span>
+              <span>5 min</span>
+            </div>
           </div>
         </div>
 
@@ -445,12 +501,12 @@
         <div class="cabecalho-pagina">
           <div>
             <h2>Saúde, BYOK Groq &amp; motores STT</h2>
-            <p class="descricao-pagina" id="diagnostico-meta-tempo">Bateria rigorosa de 10 testes executada a cada inicialização, incluindo roteador BYOK, streaming e segurança local.</p>
+            <p class="descricao-pagina" id="diagnostico-meta-tempo">Bateria rigorosa de 11 testes executada a cada inicialização, incluindo roteador BYOK, streaming, Decision 2 e segurança local.</p>
           </div>
           <div class="acoes-cabecalho">
             <span class="badge badge-neutral" id="diagnostico-resumo-badge">Verificando...</span>
             <button type="button" class="btn btn-primary btn-sm" id="btn-executar-autoteste">
-              <span>Executar bateria (10 testes)</span>
+              <span>Executar bateria (11 testes)</span>
             </button>
           </div>
         </div>
@@ -486,7 +542,7 @@
           </div>
           <div class="etapa-saude-item" id="etapa-roteador_byok_e_molho" role="listitem">
             <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Roteador BYOK &amp; molho</span><span class="etapa-status-selo">...</span></div>
-            <p class="etapa-detalhe">Verificando pool e escada 10m→20h...</p>
+            <p class="etapa-detalhe">Verificando pool e escada 5m→12h...</p>
           </div>
           <div class="etapa-saude-item" id="etapa-pipeline_streaming_e_toasts" role="listitem">
             <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Streaming &amp; toasts</span><span class="etapa-status-selo">...</span></div>
@@ -496,6 +552,66 @@
             <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Segurança local &amp; cofre</span><span class="etapa-status-selo">...</span></div>
             <p class="etapa-detalhe">Verificando loopback e chmod 0600...</p>
           </div>
+          <div class="etapa-saude-item" id="etapa-verificador_continuidade_e_laya" role="listitem">
+            <div class="etapa-topo"><span class="etapa-indicador" aria-hidden="true"></span><span class="etapa-nome">Decision 2 &amp; Guarda Laya</span><span class="etapa-status-selo">...</span></div>
+            <p class="etapa-detalhe">Verificando cofre de decisão e CPU em repouso...</p>
+          </div>
+        </div>
+
+        <!-- Verificador de Continuidade de Frase (Gemini Decision 2 → Laya Local → VAD) -->
+        <div class="painel-secao" id="secao-verificador-continuidade">
+          <div class="secao-cabecalho">
+            <div>
+              <h3>Verificador de continuidade de frase</h3>
+              <p class="secao-dica" id="resumo-decisao-subtitulo">Evita cortar palavras entre fatias: Gemini Decision 2 (primário) → failover Laya local → VAD acústico v2.</p>
+            </div>
+            <div class="acoes-cabecalho">
+              <span class="badge badge-neutral" id="badge-status-decisao">Verificando...</span>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-testar-decision">Testar Decision 2 agora</button>
+            </div>
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="decisao-modo-select">Modo do verificador</label>
+              <select id="decisao-modo-select" class="form-select">
+                <option value="decision_api">API Decision (Gemini Decision 2 · Padrão)</option>
+                <option value="laya_local">Laya Local (Offline sob demanda)</option>
+                <option value="vad_acustico">VAD Acústico v2 + Overlap ±1s (&lt;1ms)</option>
+                <option value="corte_seco">Corte seco no tempo exato (0ms)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="decisao-modelo-primario">Modelo primário</label>
+              <input type="text" id="decisao-modelo-primario" class="form-input" value="gemini-decision-2" autocomplete="off">
+            </div>
+            <div class="form-group">
+              <label for="decisao-modelo-secundario">Degrau opcional (antes do Laya)</label>
+              <input type="text" id="decisao-modelo-secundario" class="form-input" placeholder="Ex.: gemini-decision-1 (opcional)" autocomplete="off">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="decisao-url-customizada">URL compatível opcional (vazio = Google Gemini Decisions)</label>
+              <input type="url" id="decisao-url-customizada" class="form-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" autocomplete="off">
+            </div>
+            <div class="form-group">
+              <label for="decisao-nova-chave">Chave API Decision (salva em cofre local chmod 0600)</label>
+              <div class="linha-input-com-botao">
+                <input type="password" id="decisao-nova-chave" class="form-input" placeholder="Cole nova chave para atualizar o cofre..." autocomplete="off">
+                <button type="button" class="btn btn-outline btn-sm" id="btn-salvar-chave-decision">Salvar chave</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="byok-toggles-linha">
+            <label class="byok-check-inline" for="decisao-multimodal-audio">
+              <input type="checkbox" id="decisao-multimodal-audio">
+              <span>Modo avançado multimodal de áudio (opcional)</span>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-salvar-regras-decision">Salvar verificador</button>
+          </div>
         </div>
 
         <!-- Gestão Multi-Chaves Groq estilo OpenRouter BYOK -->
@@ -503,7 +619,7 @@
           <div class="secao-cabecalho">
             <div>
               <h3>Roteamento de chaves Groq (BYOK estilo OpenRouter)</h3>
-              <p class="secao-dica" id="resumo-byok-subtitulo">Prioridade total para Groq · Whisper local apenas em emergência · Molho progressivo 10m → 30m → 2h → 20h.</p>
+              <p class="secao-dica" id="resumo-byok-subtitulo">Prioridade total para Groq · Whisper local apenas em emergência · Molho progressivo 5m → 10m → 2h → 12h → Quarentena Permanente.</p>
             </div>
             <div class="acoes-cabecalho">
               <button type="button" class="btn btn-outline btn-sm" id="btn-liberar-molho-byok">Liberar todas do molho</button>
@@ -535,7 +651,7 @@
           <div class="form-row-3">
             <div class="form-group">
               <label for="byok-degraus-molho">Escada de molho (minutos)</label>
-              <input type="text" id="byok-degraus-molho" class="form-input" value="10, 30, 120, 1200" placeholder="10, 30, 120, 1200">
+              <input type="text" id="byok-degraus-molho" class="form-input" value="5, 10, 120, 720" placeholder="5, 10, 120, 720">
             </div>
             <div class="form-group">
               <label for="byok-dias-alerta">Alertar falha persistente após (dias)</label>
@@ -697,7 +813,7 @@
               </div>
               <div class="form-group">
                 <label for="setting-chunk-seconds">Duração de cada fatia (seg)</label>
-                <input type="number" id="setting-chunk-seconds" name="chunk_seconds" class="form-input" min="5" max="180" step="5" value="30">
+                <input type="number" id="setting-chunk-seconds" name="chunk_seconds" class="form-input" min="5" max="300" step="5" value="60">
               </div>
               <div class="form-group">
                 <label for="setting-chunk-overlap">Sobreposição ± (seg)</label>
@@ -709,7 +825,7 @@
               <div class="setting-item">
                 <div class="setting-text">
                   <label class="setting-label" for="setting-smart-pause-split">Corte inteligente na pausa entre palavras (VAD)</label>
-                  <p class="setting-hint">Procura uma pausa natural antes dos 30s para não cortar nenhuma palavra ao meio (mantém overlap de 1s como segurança).</p>
+                  <p class="setting-hint">Procura uma pausa natural antes do corte da fatia para não cortar nenhuma palavra ao meio (mantém overlap de 1s como segurança).</p>
                 </div>
                 <label class="switch" for="setting-smart-pause-split">
                   <input type="checkbox" id="setting-smart-pause-split" name="smart_pause_split_enabled" checked>
@@ -814,9 +930,20 @@
 
             <div class="form-row-3">
               <div class="form-group">
-                <label for="setting-bubble-seconds">Duração da recuperação (seg)</label>
-                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="10" max="180" step="5" value="60">
+                <label for="setting-bubble-seconds">Cópia curta &lt;5 min (seg)</label>
+                <input type="number" id="setting-bubble-seconds" name="recovery_bubble_seconds" class="form-input" min="5" max="300" step="5" value="30">
               </div>
+              <div class="form-group">
+                <label for="setting-bubble-long-seconds">Cópia longa ≥5 min (seg)</label>
+                <input type="number" id="setting-bubble-long-seconds" name="recovery_bubble_long_seconds" class="form-input" min="10" max="600" step="5" value="60">
+              </div>
+              <div class="form-group">
+                <label for="setting-long-threshold-seconds">Limiar gravação longa (seg)</label>
+                <input type="number" id="setting-long-threshold-seconds" name="recovery_long_threshold_seconds" class="form-input" min="30" max="3600" step="30" value="300">
+              </div>
+            </div>
+
+            <div class="form-row-3">
               <div class="form-group">
                 <label for="setting-chunk-toasts-mode">Toasts por parte/fatia</label>
                 <select id="setting-chunk-toasts-mode" name="chunk_toasts_mode" class="form-select">
@@ -827,6 +954,16 @@
               <div class="form-group">
                 <label for="setting-max-toasts">Máx. de toasts no prédio</label>
                 <input type="number" id="setting-max-toasts" name="max_visible_toasts" class="form-input" min="1" max="8" step="1" value="5">
+              </div>
+              <div class="setting-item setting-item-compacto">
+                <div class="setting-text">
+                  <label class="setting-label" for="setting-anti-hallucination">Anti-alucinação em silêncio</label>
+                  <p class="setting-hint">Descarta silêncio/ventilador e frases fantasma (3 camadas).</p>
+                </div>
+                <label class="switch" for="setting-anti-hallucination">
+                  <input type="checkbox" id="setting-anti-hallucination" name="anti_hallucination_enabled" checked>
+                  <span class="slider" aria-hidden="true"></span>
+                </label>
               </div>
             </div>
 
@@ -925,7 +1062,7 @@
             <div class="setting-item">
               <div class="setting-text">
                 <label class="setting-label" for="setting-no-focus-modal">Exibir modal bloqueante se não houver foco</label>
-                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e exibe a notificação de recuperação de 60s.</p>
+                <p class="setting-hint">Desativado por padrão: copia para Cmd+V e exibe a notificação de recuperação (30s / 60s).</p>
               </div>
               <label class="switch" for="setting-no-focus-modal">
                 <input type="checkbox" id="setting-no-focus-modal" name="no_focus_modal_alert">
@@ -936,7 +1073,7 @@
             <div class="setting-item">
               <div class="setting-text">
                 <label class="setting-label" for="setting-autostart">Iniciar no login (LaunchAgent)</label>
-                <p class="setting-hint">Roda a bateria de 10 testes sempre que o MacBook liga.</p>
+                <p class="setting-hint">Roda a bateria de 11 testes sempre que o MacBook liga.</p>
               </div>
               <label class="switch" for="setting-autostart">
                 <input type="checkbox" id="setting-autostart" name="auto_start_login" checked>
@@ -1006,7 +1143,24 @@
         </form>
       </section>
 
-      <!-- Aba 5: Guia -->
+      <!-- Aba 5: Central de Notificações (Sininho 🔔) -->
+      <section class="tab-content" role="tabpanel" id="tab-notifications" aria-labelledby="aba-btn-notificacoes" hidden>
+        <div class="cabecalho-pagina">
+          <div>
+            <h2>Central de alertas &amp; sininho</h2>
+            <p class="descricao-pagina">Avisos de quarentena permanente, erros persistentes de chaves e guarda-costas do Laya local (máx. 2x/dia enquanto em uso).</p>
+          </div>
+          <div class="acoes-cabecalho">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-atualizar-notificacoes">Atualizar</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-marcar-todas-lidas">Marcar todas como lidas</button>
+          </div>
+        </div>
+        <div class="lista-notificacoes-central" id="lista-notificacoes-central">
+          <p class="descricao-pagina">Carregando alertas...</p>
+        </div>
+      </section>
+
+      <!-- Aba 6: Guia -->
       <section class="tab-content" role="tabpanel" id="tab-about" aria-labelledby="aba-btn-sobre" hidden>
         <div class="cabecalho-pagina">
           <div>
@@ -1019,10 +1173,10 @@
           <div class="painel-secao">
             <h3>Como nunca perder uma fala</h3>
             <ol class="guide-steps">
-              <li><strong>Gravação em fatias de 30s (±1s):</strong> cada bloco é salvo em disco continuamente com 1 segundo de sobreposição nas bordas. Ao final, a mesclagem automática remove palavras repetidas.</li>
-              <li><strong>Cascata automática (3 tentativas por nível):</strong> Groq Cloud → Apple Speech Nativo offline → <code>whisper.cpp</code> local (descendo de <code>small-q5_1</code> para <code>base</code> e <code>tiny</code>).</li>
-              <li><strong>Ondas brancas + toasts:</strong> ao apertar <kbd>⌥ Option</kbd>, aparecem as ondas brancas altas sem fundo e um toast discreto no canto superior direito.</li>
-              <li><strong>Recuperação de 40s (Toast com barra % ou Bolha):</strong> após cada transcrição, o toast clicável (ou a bolha, se preferir) preenche o fundo de verde → amarelo → vermelho durante 40s para cópia imediata e volta na gaveta.</li>
+              <li><strong>Gravação em fatias configuráveis (30s–5 min, padrão 1 min ±1s):</strong> cada bloco é salvo em disco continuamente com 1 segundo de sobreposição e corte inteligente em pausas (VAD v2 + Decision 2).</li>
+              <li><strong>Cascata automática BYOK:</strong> pool Groq Cloud (escopo STT isolado do LLM) → emergência Apple Speech Nativo offline → <code>whisper.cpp</code> local.</li>
+              <li><strong>Ondas brancas + animações no cursor:</strong> ao apertar <kbd>⌥ Option</kbd>, aparecem ondas reativas em tempo real e a animação escolhida aponta diretamente para o input na colagem.</li>
+              <li><strong>Recuperação dinâmica (30s curta / 60s longa ≥5 min):</strong> após cada transcrição, o toast clicável preenche o fundo de verde → amarelo → vermelho para cópia imediata e sai com recuo suave na gaveta.</li>
             </ol>
           </div>
 
@@ -1043,6 +1197,7 @@
 
   <div class="toast-container" id="toast-container" role="region" aria-label="Notificações" popover="manual"></div>
   <div id="anunciador-acessivel" class="visualmente-oculto" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="anunciador-alerta-acessivel" class="visualmente-oculto" role="alert" aria-live="assertive" aria-atomic="true"></div>
 
   <script src="js/app.js"></script>
 </body>

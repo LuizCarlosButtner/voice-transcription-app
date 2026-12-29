@@ -80,14 +80,17 @@ def test_cores_semaforo_e_renderizacao_cinco_toasts_em_predio_sem_explosao():
     assert cor_barra_base_card3 is not None
     assert float(cor_barra_base_card3.redComponent()) > float(cor_barra_base_card3.greenComponent()) * 1.4
 
-    # 3. Saída: entra de volta para a gaveta pela direita (x cresce positivamente, sem explosão)
+    # 3. Saída: recuo sutil para esquerda (0-60ms) seguido de disparo para a gaveta pela direita (>60ms)
     visao.iniciar_saida("parte_5")
     item_saindo = next(it for it in visao._itens if it["chave_grupo"] == "parte_5")
     assert item_saindo["saindo"] is True
     assert "estourando" not in item_saindo
-    x_antes = item_saindo["deslocamento_x"]
+    item_saindo["instante_saida"] = time.monotonic() - 0.03  # 30ms: meio do recuo à esquerda
     visao.atualizar_animacao()
-    assert item_saindo["deslocamento_x"] > x_antes
+    assert item_saindo["deslocamento_x"] < 0.0
+    item_saindo["instante_saida"] = time.monotonic() - 0.14  # 140ms: voando para a gaveta à direita
+    visao.atualizar_animacao()
+    assert item_saindo["deslocamento_x"] > 20.0
 
 
 def test_toast_recuperacao_clicavel_e_alternancia_toast_vs_bolha(
@@ -247,14 +250,15 @@ def test_rotas_api_chaves_groq_e_dez_etapas_boot(
     monkeypatch.setattr(main, "_inicializado", False, raising=False)
 
     with TestClient(main.app) as cliente:
-        # 1. Diagnóstico retorna todas as 10 etapas OK
+        # 1. Diagnóstico retorna todas as 11 etapas OK
         resp_diag = cliente.get("/diagnostico")
         assert resp_diag.status_code == 200
         etapas = resp_diag.json()["etapas"]
-        assert len(etapas) == 10
+        assert len(etapas) == 11
         assert "roteador_byok_e_molho" in etapas
         assert "pipeline_streaming_e_toasts" in etapas
         assert "seguranca_local_e_segredos" in etapas
+        assert "verificador_continuidade_e_laya" in etapas
         assert all(v["ok"] is True for v in etapas.values()), etapas
 
         # 2. Adicionar chave Groq via POST /chaves-groq
@@ -351,9 +355,9 @@ def test_hover_botao_x_canto_esquerdo_e_clique_fecha_qualquer_toast(
     item_rec = visao._itens[0]
     item_rec["deslocamento_x"] = 0.0
     item_rec["deslocamento_y"] = 0.0
-    # Geometria do botão × no canto superior esquerdo do card no topo
+    # Geometria do botão × no canto superior esquerdo do card no topo (considerando margem de recuo à esquerda)
     altura_util = floating_overlay.ALTURA_TOAST - 4.0
-    cartao_x = 4.0
+    cartao_x = floating_overlay.MARGEM_RECUO_ESQUERDA_TOAST + 4.0
     cartao_y = float(altura) - floating_overlay.ALTURA_TOAST - 4.0
     x_btn = cartao_x + 5.0 + 9.0
     y_btn = cartao_y + altura_util - 18.0 - 5.0 + 9.0

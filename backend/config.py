@@ -84,6 +84,8 @@ ARQUIVO_CONFIGURACOES = DIRETORIO_BASE_APP / "settings.json"
 ARQUIVO_BANCO_HISTORICO = DIRETORIO_BASE_APP / "history.db"
 ARQUIVO_COFRE_CHAVES = DIRETORIO_BASE_APP / "cofre_chaves.json"
 ARQUIVO_ESTADO_CHAVES_GROQ = DIRETORIO_BASE_APP / "estado_chaves_groq.json"
+ARQUIVO_COFRE_DECISAO = DIRETORIO_BASE_APP / "cofre_decisao.json"
+ARQUIVO_NOTIFICACOES = DIRETORIO_BASE_APP / "notificacoes.json"
 
 MODOS_ACIONAMENTO_VALIDOS = ("hibrido", "segurar", "alternar")
 MODOS_BOLHA_RECUPERACAO_VALIDOS = ("sempre", "somente_falha", "desativada")
@@ -93,7 +95,33 @@ MODOS_ROTEAMENTO_GROQ_VALIDOS = ("unica", "roteamento_byok")
 ESTRATEGIAS_ROTEAMENTO_GROQ_VALIDAS = ("prioridade", "rodizio")
 MODOS_TOASTS_FATIAS_VALIDOS = ("individual", "agrupado")
 TEMAS_COR_PROGRESSO_TOAST_VALIDOS = ("semaforo", "neutro")
-DEGRAUS_MOLHO_PADRAO_MINUTOS = [10, 30, 120, 1200]
+DEGRAUS_MOLHO_PADRAO_MINUTOS = [5, 10, 120, 720]
+MODOS_VERIFICADOR_CONTINUIDADE_VALIDOS = (
+    "decision_api",
+    "laya_local",
+    "vad_acustico",
+    "corte_seco",
+)
+ESTILOS_ANIMACAO_INSERCAO_VALIDOS = (
+    "raio",
+    "cachorro",
+    "gato",
+    "vaca",
+    "alien",
+    "papagaio",
+    "cobra",
+    "pedra",
+    "marreta",
+    "martelo_trovao",
+    "bloquinho",
+    "guerreiro_energia",
+    "mago",
+    "carro",
+    "agua",
+    "aleatorio",
+    "desativado",
+)
+INTENSIDADES_ANIMACAO_INSERCAO_VALIDAS = ("sutil", "normal")
 ESTILOS_OVERLAY_VALIDOS = (
     "ondas_fluida",
     "barras_wave",
@@ -170,7 +198,7 @@ def _normalizar_tema_cor_progresso_toast(valor: Any) -> str:
 
 
 def _normalizar_degraus_molho(valor: Any) -> list[int]:
-    """Garante lista ordenada crescente de degraus de molho em minutos (padrão: 10m, 30m, 2h, 20h)."""
+    """Garante lista ordenada crescente de degraus de molho em minutos (padrão: 5m, 10m, 2h, 12h)."""
     if isinstance(valor, str):
         partes = [p.strip() for p in valor.replace(";", ",").split(",") if p.strip()]
         valor = partes
@@ -187,6 +215,45 @@ def _normalizar_degraus_molho(valor: Any) -> list[int]:
     if not convertidos:
         return list(DEGRAUS_MOLHO_PADRAO_MINUTOS)
     return sorted(set(convertidos))[:8]
+
+
+def _normalizar_modo_verificador_continuidade(valor: Any) -> str:
+    """Normaliza o modo do verificador de continuidade de frase entre fatias."""
+    if not isinstance(valor, str):
+        return "decision_api"
+    texto = valor.strip().lower()
+    mapeamento = {
+        "decision_api": "decision_api",
+        "decision": "decision_api",
+        "gemini_decision": "decision_api",
+        "laya_local": "laya_local",
+        "laya": "laya_local",
+        "vad_acustico": "vad_acustico",
+        "vad": "vad_acustico",
+        "corte_seco": "corte_seco",
+        "seco": "corte_seco",
+    }
+    return mapeamento.get(texto, "decision_api")
+
+
+def _normalizar_estilo_animacao_insercao(valor: Any) -> str:
+    """Normaliza o personagem/estilo da animação de inserção no cursor."""
+    if not isinstance(valor, str):
+        return "raio"
+    texto = valor.strip().lower()
+    if texto in ESTILOS_ANIMACAO_INSERCAO_VALIDOS:
+        return texto
+    return "raio"
+
+
+def _normalizar_intensidade_animacao_insercao(valor: Any) -> str:
+    """Normaliza a intensidade visual da animação de inserção."""
+    if not isinstance(valor, str):
+        return "sutil"
+    texto = valor.strip().lower()
+    if texto in INTENSIDADES_ANIMACAO_INSERCAO_VALIDAS:
+        return texto
+    return "sutil"
 
 
 def _normalizar_host_loopback(valor: Any) -> str:
@@ -301,6 +368,9 @@ class Configuracoes(BaseModel):
         default_factory=lambda: list(DEGRAUS_MOLHO_PADRAO_MINUTOS),
         alias="groq_cooldown_steps_minutes",
     )
+    ciclos_teto_antes_permanente: int = Field(
+        default=1, alias="groq_max_tier_cycles_before_permanent"
+    )
     dias_alerta_chave_falha: int = Field(
         default=1, alias="groq_key_alert_after_days"
     )
@@ -331,16 +401,32 @@ class Configuracoes(BaseModel):
     profundidade_busca_ax: int = Field(default=28, alias="ax_search_depth")
     alerta_modal_sem_foco: bool = Field(default=False, alias="no_focus_modal_alert")
 
-    # Backup em fatias contínuas, streaming progressivo e proteção anti-perda
+    # Backup em fatias contínuas, streaming progressivo, anti-alucinação e verificador de frase
     backup_fatias_ativo: bool = Field(default=True, alias="chunk_backup_enabled")
     inicio_fatias_segundos: int = Field(default=60, alias="chunk_start_seconds")
-    duracao_fatia_segundos: int = Field(default=30, alias="chunk_seconds")
+    duracao_fatia_segundos: int = Field(default=60, alias="chunk_seconds")
     sobreposicao_fatia_segundos: float = Field(default=1.0, alias="chunk_overlap_seconds")
     corte_inteligente_pausa_ativo: bool = Field(
         default=True, alias="smart_pause_split_enabled"
     )
     janela_busca_pausa_segundos: float = Field(
         default=6.0, alias="smart_pause_search_window_seconds", ge=0.0, le=12.0
+    )
+    filtro_silencio_alucinacao_ativo: bool = Field(
+        default=True, alias="anti_hallucination_enabled"
+    )
+    modo_verificador_continuidade: str = Field(
+        default="decision_api", alias="phrase_continuity_mode"
+    )
+    modelo_decisao_primario: str = Field(
+        default="gemini-decision-2", alias="decision_primary_model"
+    )
+    modelo_decisao_secundario: str = Field(
+        default="", alias="decision_secondary_model"
+    )
+    url_api_decisao: str = Field(default="", alias="decision_api_url")
+    decisao_multimodal_audio: bool = Field(
+        default=False, alias="decision_multimodal_audio"
     )
     parada_silencio_segundos: int = Field(default=120, alias="silence_auto_stop_seconds")
     transcricao_progressiva_ativa: bool = Field(
@@ -360,7 +446,13 @@ class Configuracoes(BaseModel):
     modo_bolha_recuperacao: str = Field(default="sempre", alias="recovery_bubble_mode")
     acao_clique_bolha: str = Field(default="copiar", alias="recovery_bubble_click_action")
     duracao_bolha_recuperacao_segundos: int = Field(
-        default=60, alias="recovery_bubble_seconds"
+        default=30, alias="recovery_bubble_seconds"
+    )
+    duracao_bolha_recuperacao_longa_segundos: int = Field(
+        default=60, alias="recovery_bubble_long_seconds"
+    )
+    limiar_gravacao_longa_segundos: int = Field(
+        default=300, alias="recovery_long_threshold_seconds"
     )
     exibir_toasts_nativos: bool = Field(default=True, alias="native_toasts_enabled")
     estilo_overlay: str = Field(default="ondas_fluida", alias="overlay_style")
@@ -373,6 +465,12 @@ class Configuracoes(BaseModel):
         default="semaforo", alias="toast_progress_color_theme"
     )
     max_toasts_visiveis: int = Field(default=5, alias="max_visible_toasts")
+    animacao_insercao_estilo: str = Field(
+        default="raio", alias="insertion_animation_style"
+    )
+    animacao_insercao_intensidade: str = Field(
+        default="sutil", alias="insertion_animation_intensity"
+    )
     auto_reiniciar_apos_erros: int = Field(
         default=3, alias="auto_restart_error_threshold"
     )
@@ -455,6 +553,9 @@ class Configuracoes(BaseModel):
             ("modo_toasts_fatias", "chunk_toasts_mode", _normalizar_modo_toasts_fatias),
             ("tema_cor_progresso_toast", "toast_progress_color_theme", _normalizar_tema_cor_progresso_toast),
             ("degraus_molho_minutos", "groq_cooldown_steps_minutes", _normalizar_degraus_molho),
+            ("modo_verificador_continuidade", "phrase_continuity_mode", _normalizar_modo_verificador_continuidade),
+            ("animacao_insercao_estilo", "insertion_animation_style", _normalizar_estilo_animacao_insercao),
+            ("animacao_insercao_intensidade", "insertion_animation_intensity", _normalizar_intensidade_animacao_insercao),
         )
         for chave_pt, chave_alias, func_norm in normalizadores_extras:
             if chave_pt in copia_dados:
@@ -465,12 +566,20 @@ class Configuracoes(BaseModel):
         for chave_lim, minimo, maximo in (
             ("erros_para_molho_groq", 1, 10),
             ("groq_errors_before_cooldown", 1, 10),
+            ("ciclos_teto_antes_permanente", 0, 10),
+            ("groq_max_tier_cycles_before_permanent", 0, 10),
             ("dias_alerta_chave_falha", 1, 30),
             ("groq_key_alert_after_days", 1, 30),
             ("alertas_chave_por_dia", 0, 10),
             ("groq_key_alerts_per_day", 0, 10),
             ("max_toasts_visiveis", 1, 8),
             ("max_visible_toasts", 1, 8),
+            ("duracao_bolha_recuperacao_segundos", 5, 300),
+            ("recovery_bubble_seconds", 5, 300),
+            ("duracao_bolha_recuperacao_longa_segundos", 10, 600),
+            ("recovery_bubble_long_seconds", 10, 600),
+            ("limiar_gravacao_longa_segundos", 30, 3600),
+            ("recovery_long_threshold_seconds", 30, 3600),
             ("dias_retencao_audios", 0, 3650),
             ("audio_retention_days", 0, 3650),
             ("porta", 1024, 65535),
@@ -532,6 +641,7 @@ class Configuracoes(BaseModel):
             "groq_errors_before_cooldown": self.erros_para_molho_groq,
             "groq_immediate_cooldown_on_429": self.molho_imediato_em_429,
             "groq_cooldown_steps_minutes": list(self.degraus_molho_minutos),
+            "groq_max_tier_cycles_before_permanent": self.ciclos_teto_antes_permanente,
             "groq_key_alert_after_days": self.dias_alerta_chave_falha,
             "groq_key_alerts_per_day": self.alertas_chave_por_dia,
             "local_emergency_only": self.local_apenas_emergencia,
@@ -552,6 +662,12 @@ class Configuracoes(BaseModel):
             "chunk_overlap_seconds": self.sobreposicao_fatia_segundos,
             "smart_pause_split_enabled": self.corte_inteligente_pausa_ativo,
             "smart_pause_search_window_seconds": self.janela_busca_pausa_segundos,
+            "anti_hallucination_enabled": self.filtro_silencio_alucinacao_ativo,
+            "phrase_continuity_mode": self.modo_verificador_continuidade,
+            "decision_primary_model": self.modelo_decisao_primario,
+            "decision_secondary_model": self.modelo_decisao_secundario,
+            "decision_api_url": self.url_api_decisao,
+            "decision_multimodal_audio": self.decisao_multimodal_audio,
             "silence_auto_stop_seconds": self.parada_silencio_segundos,
             "progressive_transcription_enabled": self.transcricao_progressiva_ativa,
             "progressive_insertion_enabled": self.insercao_progressiva_ativa,
@@ -560,6 +676,8 @@ class Configuracoes(BaseModel):
             "recovery_bubble_mode": self.modo_bolha_recuperacao,
             "recovery_bubble_click_action": self.acao_clique_bolha,
             "recovery_bubble_seconds": self.duracao_bolha_recuperacao_segundos,
+            "recovery_bubble_long_seconds": self.duracao_bolha_recuperacao_longa_segundos,
+            "recovery_long_threshold_seconds": self.limiar_gravacao_longa_segundos,
             "native_toasts_enabled": self.exibir_toasts_nativos,
             "overlay_style": self.estilo_overlay,
             "toast_style": self.estilo_toast,
@@ -567,6 +685,8 @@ class Configuracoes(BaseModel):
             "toast_progress_bar_enabled": self.barra_progresso_toast_ativa,
             "toast_progress_color_theme": self.tema_cor_progresso_toast,
             "max_visible_toasts": self.max_toasts_visiveis,
+            "insertion_animation_style": self.animacao_insercao_estilo,
+            "insertion_animation_intensity": self.animacao_insercao_intensidade,
             "auto_restart_error_threshold": self.auto_reiniciar_apos_erros,
             "audio_retention_days": self.dias_retencao_audios,
             "host": self.endereco_host,
@@ -612,64 +732,96 @@ def resolver_chave_api(nome_chave: str) -> Optional[str]:
 
 
 class GerenciadorConfiguracoes:
-    """Gerencia leitura, cache em memória, observadores e persistência segura de `settings.json`."""
+    """Gerencia leitura, cache em memória, observadores e persistência atômica segura de `settings.json`."""
 
     def __init__(self) -> None:
+        self._trava = threading.RLock()
         self._configuracoes: Optional[Configuracoes] = None
         self._caminho_carregado: Optional[Path] = None
         self._observadores: list[Any] = []
 
     def registrar_observador(self, observador) -> None:
         """Registra callback chamado sempre que configurações forem salvas/atualizadas."""
-        if observador is not None and observador not in self._observadores:
-            self._observadores.append(observador)
+        with self._trava:
+            if observador is not None and observador not in self._observadores:
+                self._observadores.append(observador)
 
     def _notificar_observadores(self, configuracoes: Configuracoes) -> None:
-        for observador in list(self._observadores):
+        with self._trava:
+            lista = list(self._observadores)
+        for observador in lista:
             try:
                 observador(configuracoes)
             except Exception:
                 pass
 
     def _carregar_configuracoes(self) -> Configuracoes:
-        caminho_atual = ARQUIVO_CONFIGURACOES
-        if caminho_atual.exists():
-            try:
-                with open(caminho_atual, "r", encoding="utf-8") as arquivo:
-                    dados = json.load(arquivo)
-                configuracoes = Configuracoes(**dados)
-                self._configuracoes = configuracoes
-                self._caminho_carregado = caminho_atual
-                return configuracoes
-            except Exception:
-                pass
+        with self._trava:
+            caminho_atual = ARQUIVO_CONFIGURACOES
+            if caminho_atual.exists():
+                try:
+                    with open(caminho_atual, "r", encoding="utf-8") as arquivo:
+                        dados = json.load(arquivo)
+                    configuracoes = Configuracoes(**dados)
+                    self._configuracoes = configuracoes
+                    self._caminho_carregado = caminho_atual
+                    return configuracoes
+                except Exception:
+                    # Não sobrescreve settings.json existente se houve leitura transitória/erro de parse
+                    if self._configuracoes is not None and self._caminho_carregado == caminho_atual:
+                        return self._configuracoes
+                    padrao_mem = Configuracoes()
+                    self._configuracoes = padrao_mem
+                    self._caminho_carregado = caminho_atual
+                    return padrao_mem
 
-        padrao = Configuracoes()
-        self.salvar_configuracoes(padrao)
-        return padrao
+            padrao = Configuracoes()
+            self.salvar_configuracoes(padrao)
+            return padrao
 
     def obter_configuracoes(self) -> Configuracoes:
-        if self._configuracoes is None or self._caminho_carregado != ARQUIVO_CONFIGURACOES:
-            return self._carregar_configuracoes()
-        return self._configuracoes
+        with self._trava:
+            if self._configuracoes is None or self._caminho_carregado != ARQUIVO_CONFIGURACOES:
+                return self._carregar_configuracoes()
+            return self._configuracoes
 
     def salvar_configuracoes(self, novas_configuracoes: Configuracoes) -> None:
-        caminho_atual = ARQUIVO_CONFIGURACOES
-        caminho_atual.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(caminho_atual.parent, 0o700)
-        except Exception:
-            pass
-        self._configuracoes = novas_configuracoes
-        self._caminho_carregado = caminho_atual
-        conteudo = novas_configuracoes.model_dump_json(indent=2, by_alias=True)
-        with open(caminho_atual, "w", encoding="utf-8") as arquivo:
-            arquivo.write(conteudo)
-        try:
-            if not caminho_atual.is_symlink():
-                os.chmod(caminho_atual, 0o600)
-        except Exception:
-            pass
+        with self._trava:
+            caminho_atual = ARQUIVO_CONFIGURACOES
+            caminho_atual.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(caminho_atual.parent, 0o700)
+            except Exception:
+                pass
+            self._configuracoes = novas_configuracoes
+            self._caminho_carregado = caminho_atual
+            conteudo = novas_configuracoes.model_dump_json(indent=2, by_alias=True)
+            caminho_tmp = caminho_atual.with_name(
+                f".tmp_{os.getpid()}_{threading.get_ident()}_{caminho_atual.name}"
+            )
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(str(caminho_tmp), flags, 0o600)
+            try:
+                try:
+                    os.fchmod(fd, 0o600)
+                except Exception:
+                    pass
+                with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(conteudo)
+                    arquivo.flush()
+                    os.fsync(arquivo.fileno())
+                os.replace(caminho_tmp, caminho_atual)
+            except Exception:
+                try:
+                    caminho_tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                raise
+            try:
+                if not caminho_atual.is_symlink():
+                    os.chmod(caminho_atual, 0o600)
+            except Exception:
+                pass
         self._notificar_observadores(novas_configuracoes)
 
     def atualizar(self, atualizacoes: dict) -> Configuracoes:
@@ -689,8 +841,35 @@ class GerenciadorConfiguracoes:
 
         modo_acionamento_informado = "modo_acionamento" in entradas_normalizadas
         modo_alternar_informado = "modo_alternar" in entradas_normalizadas
+        estava_fatiamento_ativo = bool(atuais.get("backup_fatias_ativo", True))
+        fatia_informada = "duracao_fatia_segundos" in entradas_normalizadas
+        inicio_fatia_informado = "inicio_fatias_segundos" in entradas_normalizadas
+        switch_fatia_informado = "backup_fatias_ativo" in entradas_normalizadas
 
         atuais.update(entradas_normalizadas)
+
+        # Regra do slider de fatias: <= 0 desliga automaticamente; religar volta para 60s (1 min)
+        if fatia_informada:
+            try:
+                seg_fatia = int(entradas_normalizadas["duracao_fatia_segundos"])
+            except (TypeError, ValueError):
+                seg_fatia = 60
+            if seg_fatia <= 0:
+                atuais["backup_fatias_ativo"] = False
+                atuais["duracao_fatia_segundos"] = 60
+                if not inicio_fatia_informado:
+                    atuais["inicio_fatias_segundos"] = 60
+            else:
+                seg_fatia_limpo = max(1, min(300, seg_fatia))
+                atuais["duracao_fatia_segundos"] = seg_fatia_limpo
+                if not switch_fatia_informado:
+                    atuais["backup_fatias_ativo"] = True
+                if not inicio_fatia_informado:
+                    atuais["inicio_fatias_segundos"] = seg_fatia_limpo
+        elif switch_fatia_informado and bool(entradas_normalizadas["backup_fatias_ativo"]) and not estava_fatiamento_ativo:
+            atuais["duracao_fatia_segundos"] = 60
+            if not inicio_fatia_informado:
+                atuais["inicio_fatias_segundos"] = 60
 
         if modo_acionamento_informado:
             modo_norm = _normalizar_modo_acionamento(entradas_normalizadas["modo_acionamento"])

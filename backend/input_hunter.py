@@ -1,6 +1,7 @@
 """Caçador inteligente de campos de entrada editáveis visíveis na janela ativa."""
 
 import math
+import threading
 import time
 from typing import Any, List, Optional, Tuple
 
@@ -42,6 +43,191 @@ except ImportError:
 
 _referencia_inicial_config = obter_configuracoes
 _referencia_inicial_app_ativo = obter_aplicativo_ativo
+
+# Cache curto vinculado à assinatura da janela/aba (protegido por trava) para streaming
+_trava_cache_campo_ax = threading.Lock()
+_cache_campo_ax: dict[str, Any] = {
+    "pid": 0,
+    "assinatura_janela": None,
+    "elemento": None,
+    "expira_em": 0.0,
+}
+_TTL_CACHE_CAMPO_AX_SEGUNDOS = 4.0
+
+
+def limpar_cache_campo_ax() -> None:
+    """Limpa o cache temporário do elemento AX focado."""
+    with _trava_cache_campo_ax:
+        _cache_campo_ax["pid"] = 0
+        _cache_campo_ax["assinatura_janela"] = None
+        _cache_campo_ax["elemento"] = None
+        _cache_campo_ax["expira_em"] = 0.0
+
+
+def _altura_tela_primaria_segura() -> float:
+    """Obtém altura da tela primária via CoreGraphics (100% thread-safe fora da Main Thread)."""
+    try:
+        func_main = getattr(Quartz, "CGMainDisplayID", None)
+        func_bounds = getattr(Quartz, "CGDisplayBounds", None)
+        if func_main is not None and func_bounds is not None:
+            ret = func_bounds(func_main())
+            altura = float(ret.size.height)
+            if altura > 0:
+                return altura
+    except Exception:
+        pass
+    try:
+        telas = NSScreen.screens()
+        if telas and len(telas) > 0:
+            return float(telas[0].frame().size.height)
+    except Exception:
+        pass
+    return 900.0
+
+
+def converter_ponto_ax_para_cocoa(ax_x: float, ax_y: float, ax_altura: float = 0.0) -> Tuple[float, float]:
+    """
+    Converte coordenada da API de Acessibilidade (origem no topo-esquerdo da tela principal,
+    Y cresce para baixo) para coordenada AppKit/Cocoa (origem na base-esquerda, Y cresce para cima).
+    """
+    altura_primaria = _altura_tela_primaria_segura()
+    cocoa_y = altura_primaria - float(ax_y) - (float(ax_altura) * 0.5)
+    return (float(ax_x), float(cocoa_y))
+
+
+def _extrair_quadro_intervalo_texto_ax(elemento: Any) -> Optional[Tuple[float, float, float, float]]:
+    """Tenta obter o retângulo exato do cursor de texto via AXSelectedTextRange + AXBoundsForRange."""
+    if elemento is None:
+        return None
+    try:
+        err_rng, intervalo = AS.AXUIElementCopyAttributeValue(
+            elemento, "AXSelectedTextRange", None
+        )
+        if err_rng != 0 or intervalo is None:
+            return None
+        func_param = getattr(AS, "AXUIElementCopyParameterizedAttributeValue", None)
+        if func_param is None:
+            return None
+        err_b, bounds_val = func_param(elemento, "AXBoundsForRange", intervalo, None)
+        if err_b != 0 or bounds_val is None:
+            return None
+        tipo_rect = getattr(AS, "kAXValueTypeCGRect", None)
+        func_val = getattr(AS, "AXValueGetValue", None)
+        if func_val is not None and tipo_rect is not None:
+            ok, rect = func_val(bounds_val, tipo_rect, None)
+            if ok and rect is not None:
+                ox = float(rect.origin.x)
+                oy = float(rect.origin.y)
+                lw = float(rect.size.width)
+                lh = float(rect.size.height)
+                if lh > 0 or lw > 0:
+                    return (ox, oy, max(2.0, lw), max(12.0, lh))
+        if hasattr(bounds_val, "origin") and hasattr(bounds_val, "size"):
+            return (
+                float(bounds_val.origin.x),
+                float(bounds_val.origin.y),
+                max(2.0, float(bounds_val.size.width)),
+                max(12.0, float(bounds_val.size.height)),
+            )
+    except Exception:
+        pass
+    return None
+
+
+def obter_coordenada_cursor_ou_campo_focado(elemento_preferido: Any = None) -> dict[str, Any]:
+    """
+    Descobre a posição real na tela (em coordenadas Cocoa) do cursor de texto atual para
+    ancorar animações de inserção (raio, portal, arremesso, etc.):
+    1. `AXSelectedTextRange` → `AXBoundsForRange` (posição exata do caret);
+    2. `AXPosition` + `AXSize` do elemento editável focado;
+    3. Centro da janela ativa focada;
+    4. Fallback seguro no centro da tela ativa.
+    """
+    alvo_el = elemento_preferido
+    if alvo_el is None:
+        try:
+            sistema = AS.AXUIElementCreateSystemWide()
+            err, focado = AS.AXUIElementCopyAttributeValue(
+                sistema, getattr(AS, "kAXFocusedUIElementAttribute", "AXFocusedUIElement"), None
+            )
+            if err == 0 and focado is not None:
+                alvo_el = focado
+        except Exception:
+            alvo_el = None
+
+    if alvo_el is not None:
+        quadro_el = _obter_quadro_elemento(alvo_el)
+        ret_caret = _extrair_quadro_intervalo_texto_ax(alvo_el)
+        if ret_caret is not None:
+            # Descarta retângulo espúrio (0, 0) comum em contenteditable vazio fora do quadro do elemento pai
+            caret_espurio = (
+                abs(ret_caret[0]) < 1.0
+                and abs(ret_caret[1]) < 1.0
+                and quadro_el is not None
+                and (quadro_el[0] > 40.0 or quadro_el[1] > 40.0)
+            )
+            if not caret_espurio:
+                cx, cy = converter_ponto_ax_para_cocoa(
+                    ret_caret[0] + (ret_caret[2] * 0.5), ret_caret[1], ret_caret[3]
+                )
+                return {
+                    "x": cx,
+                    "y": cy,
+                    "largura": ret_caret[2],
+                    "altura": ret_caret[3],
+                    "origem": "caret_ax",
+                }
+        if quadro_el is not None and quadro_el[2] > 0 and quadro_el[3] > 0:
+            x_alvo = quadro_el[0] + min(quadro_el[2] * 0.35, 140.0)
+            cx, cy = converter_ponto_ax_para_cocoa(x_alvo, quadro_el[1], quadro_el[3])
+            return {
+                "x": cx,
+                "y": cy,
+                "largura": quadro_el[2],
+                "altura": quadro_el[3],
+                "origem": "campo_ax",
+            }
+
+    # Contingência 3: janela focada do aplicativo ativo
+    try:
+        dados_app = _ler_aplicativo_ativo_atual()
+        pid = int(dados_app.get("pid") or 0)
+        if pid > 0:
+            el_app = AS.AXUIElementCreateApplication(pid)
+            janela = obter_janela_focada_ax(el_app)
+            quadro_j = _obter_quadro_elemento(janela) if janela is not None else None
+            if quadro_j is not None and quadro_j[2] > 0 and quadro_j[3] > 0:
+                cx, cy = converter_ponto_ax_para_cocoa(
+                    quadro_j[0] + quadro_j[2] * 0.5,
+                    quadro_j[1] + quadro_j[3] * 0.65,
+                    24.0,
+                )
+                return {
+                    "x": cx,
+                    "y": cy,
+                    "largura": quadro_j[2],
+                    "altura": quadro_j[3],
+                    "origem": "janela_ativa",
+                }
+    except Exception:
+        pass
+
+    # Contingência 4: centro da tela principal (CoreGraphics, thread-safe)
+    try:
+        func_main = getattr(Quartz, "CGMainDisplayID", None)
+        func_bounds = getattr(Quartz, "CGDisplayBounds", None)
+        if func_main is not None and func_bounds is not None:
+            q = func_bounds(func_main())
+            return {
+                "x": float(q.origin.x + q.size.width * 0.5),
+                "y": float(q.size.height * 0.45),
+                "largura": 240.0,
+                "altura": 32.0,
+                "origem": "tela_centro",
+            }
+    except Exception:
+        pass
+    return {"x": 720.0, "y": 420.0, "largura": 240.0, "altura": 32.0, "origem": "padrao"}
 
 
 def _ler_configuracoes_atuais() -> Any:
@@ -147,19 +333,21 @@ def _obter_limites_telas() -> Optional[Tuple[float, float, float, float]]:
     except Exception:
         pass
 
-    try:
-        telas_cocoa = NSScreen.screens()
-        if telas_cocoa:
-            for tela in telas_cocoa:
-                quadro = tela.frame()
-                ox = float(quadro.origin.x)
-                oy = float(quadro.origin.y)
-                largura = float(quadro.size.width)
-                altura = float(quadro.size.height)
-                if largura > 0 and altura > 0:
-                    limites_coletados.append((ox, oy, ox + largura, oy + altura))
-    except Exception:
-        pass
+    # Só recorre a NSScreen se CoreGraphics não devolveu nenhuma tela (evita misturar Quartz e Cocoa)
+    if not limites_coletados:
+        try:
+            telas_cocoa = NSScreen.screens()
+            if telas_cocoa:
+                for tela in telas_cocoa:
+                    quadro = tela.frame()
+                    ox = float(quadro.origin.x)
+                    oy = float(quadro.origin.y)
+                    largura = float(quadro.size.width)
+                    altura = float(quadro.size.height)
+                    if largura > 0 and altura > 0:
+                        limites_coletados.append((ox, oy, ox + largura, oy + altura))
+        except Exception:
+            pass
 
     if not limites_coletados:
         return None
@@ -454,12 +642,53 @@ def cacar_input_visivel(profundidade_maxima: Optional[int] = None) -> Optional[A
     quadro_janela = (
         _obter_quadro_elemento(janela_focada) if janela_focada is not None else None
     )
+    titulo_janela = (
+        obter_atributo_texto_ax(janela_focada, "AXTitle")
+        if janela_focada is not None
+        else ""
+    ) or ""
+    areas_web = (
+        encontrar_areas_web_ax(janela_focada, profundidade_maxima=12)
+        if janela_focada is not None
+        else []
+    )
+    url_web = ""
+    if areas_web:
+        try:
+            url_web = obter_atributo_texto_ax(areas_web[0], "AXURL") or ""
+        except Exception:
+            url_web = ""
+    assinatura_janela = (
+        pid,
+        titulo_janela[:120],
+        url_web[:200],
+        tuple(round(v, 0) for v in quadro_janela) if quadro_janela else None,
+    )
+
+    # Reaproveita campo editável somente na mesma janela/aba/URL se ainda visível dentro de quadro_janela
+    agora_mono = time.monotonic()
+    el_cache = None
+    with _trava_cache_campo_ax:
+        if (
+            _cache_campo_ax["pid"] == pid
+            and _cache_campo_ax["assinatura_janela"] == assinatura_janela
+            and _cache_campo_ax["elemento"] is not None
+            and agora_mono < float(_cache_campo_ax["expira_em"])
+        ):
+            el_cache = _cache_campo_ax["elemento"]
+    if el_cache is not None:
+        quadro_cache = _obter_quadro_elemento(el_cache)
+        if (
+            quadro_cache is not None
+            and eh_elemento_editavel(el_cache)
+            and _elemento_esta_visivel(el_cache, quadro_cache, quadro_janela)
+        ):
+            return el_cache
 
     candidatos: List[Tuple[float, Any]] = []
 
     # Estágio 1: busca prioritária dentro de AXWebArea (SPAs, chats e editores web)
     if janela_focada is not None:
-        areas_web = encontrar_areas_web_ax(janela_focada, profundidade_maxima=12)
         for area in areas_web:
             candidatos.extend(
                 _coletar_candidatos_pontuados(area, limite_profundidade, quadro_janela)
@@ -487,7 +716,13 @@ def cacar_input_visivel(profundidade_maxima: Optional[int] = None) -> Optional[A
         return None
 
     candidatos.sort(key=lambda item: item[0], reverse=True)
-    return candidatos[0][1]
+    melhor = candidatos[0][1]
+    with _trava_cache_campo_ax:
+        _cache_campo_ax["pid"] = pid
+        _cache_campo_ax["assinatura_janela"] = assinatura_janela
+        _cache_campo_ax["elemento"] = melhor
+        _cache_campo_ax["expira_em"] = time.monotonic() + _TTL_CACHE_CAMPO_AX_SEGUNDOS
+    return melhor
 
 
 def _clicar_centro_e_restaurar_cursor(centro_x: float, centro_y: float) -> bool:

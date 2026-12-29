@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="auraKi" cx="50%" cy="52%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.72"/>
+      <stop offset="58%" stop-color="#f59e0b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="esferaKi" cx="45%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0.15"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="64" r="58" fill="url(#auraKi)"/>
+  <!-- Cabelo dourado espetado icônico (inspiração original sem marca) -->
+  <path d="M40 46 L22 30 L45 34 L43 10 L61 24 L74 8 L79 26 L102 18 L89 39 L106 46 L86 52 L42 52 Z" fill="#facc15" stroke="#a16207" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Rosto determinado -->
+  <path d="M47 46 H81 L77 65 Q64 73 51 65 Z" fill="#fed7aa" stroke="#9a3412" stroke-width="2.2"/>
+  <path d="M51 54 L60 56 M77 54 L68 56" stroke="#854d0e" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="56" cy="58" r="2.2" fill="#0d9488"/><circle cx="72" cy="58" r="2.2" fill="#0d9488"/>
+  <!-- Tronco, ombros e braços em pose de energia -->
+  <path d="M32 78 Q42 68 52 70 H76 Q86 68 96 78 L88 112 H40 Z" fill="#f97316" stroke="#9a3412" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M52 70 L64 84 L76 70 Z" fill="#1d4ed8"/>
+  <rect x="42" y="99" width="44" height="7" rx="3" fill="#1d4ed8"/>
+  <path d="M33 82 Q44 92 52 90 M95 82 Q84 92 76 90" fill="none" stroke="#fed7aa" stroke-width="7" stroke-linecap="round"/>
+  <path d="M44 86 L49 91 M84 86 L79 91" stroke="#1d4ed8" stroke-width="5" stroke-linecap="round"/>
+  <!-- Esfera de ki azul-elétrico entre as mãos -->
+  <circle cx="64" cy="89" r="17" fill="url(#esferaKi)"/>
+  <circle cx="64" cy="89" r="7.5" fill="#ffffff"/>
+</svg>

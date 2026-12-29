@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,20 +34,27 @@ from active_app import (
     monitoramento_entrada_ativo,
     obter_aplicativo_ativo,
 )
+from animacoes_insercao import (
+    listar_catalogo_animacoes,
+    motor_animacoes_insercao,
+)
 from autostart import (
     autoinicio_esta_instalado,
     desinstalar_autoinicio,
     instalar_autoinicio,
 )
+from central_notificacoes import central_notificacoes
 from config import (
     ARQUIVO_BANCO_HISTORICO,
     DIRETORIO_AUDIOS,
     atualizar_configuracoes,
     obter_chave_groq,
     obter_configuracoes,
+    registrar_observador_configuracoes,
 )
 from daemon import servico_voz
 from history import gerenciador_historico, validar_caminho_audio_seguro
+from metricas_desempenho import coletor_desempenho
 from protocolo_inicializacao import protocolo_inicializacao
 from recorder import obter_status_microfone_macos
 from registrador_logs import (
@@ -59,6 +66,13 @@ from registrador_logs import (
 from rewriter import reescritor
 from roteador_chaves_groq import redigir_segredos, roteador_chaves_groq
 from transcriber import transcritor
+from verificador_continuidade import (
+    obter_status_cofre_decisao,
+    remover_chave_decisao,
+    salvar_chave_decisao,
+    validar_url_api_decisao,
+    verificador_continuidade,
+)
 
 _TAMANHO_MAXIMO_BASE64_BYTES = 45 * 1024 * 1024  # ~33 MB de áudio decodificado
 _TAMANHO_MAXIMO_CORPO_HTTP_BYTES = 48 * 1024 * 1024
@@ -66,10 +80,29 @@ _PADRAO_ID_SEGURO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 _trava_inicializacao = threading.Lock()
 _inicializado = False
+_trava_cache_status = threading.Lock()
+_cache_status_snapshot: dict[str, Any] = {"expira_em": 0.0, "dados": None, "versao": 0}
+_TTL_CACHE_STATUS_SEGUNDOS = 1.2
+_porta_bind_ativa: Optional[int] = None
 
 
-def inicializar_servicos() -> Optional[dict[str, Any]]:
-    """Executa o protocolo de autoteste e inicia a escuta global apenas uma vez por processo."""
+def _invalidar_cache_status() -> None:
+    with _trava_cache_status:
+        _cache_status_snapshot["versao"] = int(_cache_status_snapshot.get("versao", 0)) + 1
+        _cache_status_snapshot["expira_em"] = 0.0
+        _cache_status_snapshot["dados"] = None
+
+
+registrar_observador_configuracoes(lambda _cfg: _invalidar_cache_status())
+central_notificacoes.registrar_observador(_invalidar_cache_status)
+
+
+def inicializar_servicos(autoteste_em_segundo_plano: bool = False) -> Optional[dict[str, Any]]:
+    """
+    Libera imediatamente o escutador global de atalho (<20ms) e executa o protocolo de
+    autoteste de inicialização (síncrono por padrão para APIs/testes, ou em segundo plano
+    no aplicativo nativo para resposta instantânea ao ligar o Mac).
+    """
     global _inicializado
     with _trava_inicializacao:
         if _inicializado:
@@ -78,32 +111,7 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
         configurar_logging_aplicacao()
         registrar_evento("main", "boot", "Inicializando serviços do Voice Transcription App")
 
-        relatorio = None
-        try:
-            relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
-                servico_voz_ref=servico_voz,
-                recarregar_audio=True,
-                executar_teste_gravacao=True,
-            )
-            registrar_evento(
-                "main",
-                "autoteste_boot",
-                "Protocolo de autoteste concluído",
-                nivel="INFO" if (relatorio or {}).get("ok") else "WARNING",
-                ok=(relatorio or {}).get("ok"),
-                duracao_ms=(relatorio or {}).get("duracao_ms"),
-                reparo_aplicado=(relatorio or {}).get("reparo_aplicado"),
-            )
-        except Exception as erro:
-            registrar_evento(
-                "main",
-                "autoteste_erro",
-                "Falha ao executar autoteste de inicialização",
-                nivel="ERROR",
-                incluir_traceback=True,
-                erro=redigir_segredos(str(erro)),
-            )
-
+        # Otimização #9: libera o atalho global PRIMEIRO antes da bateria de boot (2.5–3.5s)
         try:
             servico_voz.iniciar_escuta()
             registrar_evento("main", "escuta", "Escuta global de atalho inicializada")
@@ -116,6 +124,68 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
                 incluir_traceback=True,
                 erro=redigir_segredos(str(erro)),
             )
+
+        def _executar_rotina_autoteste() -> Optional[dict[str, Any]]:
+            relatorio_local = None
+            try:
+                relatorio_local = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+                    servico_voz_ref=servico_voz,
+                    recarregar_audio=True,
+                    executar_teste_gravacao=True,
+                )
+                registrar_evento(
+                    "main",
+                    "autoteste_boot",
+                    "Protocolo de autoteste concluído",
+                    nivel="INFO" if (relatorio_local or {}).get("ok") else "WARNING",
+                    ok=(relatorio_local or {}).get("ok"),
+                    duracao_ms=(relatorio_local or {}).get("duracao_ms"),
+                    reparo_aplicado=(relatorio_local or {}).get("reparo_aplicado"),
+                )
+                etapa_laya = ((relatorio_local or {}).get("etapas") or {}).get(
+                    "verificador_continuidade_e_laya"
+                ) or {}
+                if etapa_laya.get("alerta_consumo_ocioso"):
+                    info_laya = etapa_laya.get("laya") or {}
+                    alerta_cpu = bool(info_laya.get("alerta_cpu"))
+                    alerta_ram = bool(info_laya.get("alerta_ram"))
+                    titulo_laya = (
+                        "Laya local consumindo CPU/RAM em repouso"
+                        if (alerta_cpu and alerta_ram)
+                        else (
+                            "Laya local consumindo CPU em repouso"
+                            if alerta_cpu
+                            else "Laya local consumindo RAM elevada em repouso"
+                        )
+                    )
+                    central_notificacoes.adicionar(
+                        titulo=titulo_laya,
+                        mensagem=str(info_laya.get("detalhe") or "laya-worker (:8323) acima do esperado em idle"),
+                        tipo="laya_consumo",
+                        escopo="decisao",
+                        chave_dedupe="alerta_laya_idle_cpu",
+                    )
+            except Exception as erro:
+                registrar_evento(
+                    "main",
+                    "autoteste_erro",
+                    "Falha ao executar autoteste de inicialização",
+                    nivel="ERROR",
+                    incluir_traceback=True,
+                    erro=redigir_segredos(str(erro)),
+                )
+            _invalidar_cache_status()
+            return relatorio_local
+
+        relatorio = None
+        if autoteste_em_segundo_plano:
+            threading.Thread(
+                target=_executar_rotina_autoteste,
+                name="AutotesteBootBackgroundThread",
+                daemon=True,
+            ).start()
+        else:
+            relatorio = _executar_rotina_autoteste()
 
         # Retenção automática opcional de áudios antigos já enviados (0 = nunca apagar)
         try:
@@ -130,11 +200,17 @@ def inicializar_servicos() -> Optional[dict[str, Any]]:
 
 
 def encerrar_servicos() -> None:
-    """Encerra de forma limpa o escutador global ao finalizar o ciclo de vida."""
+    """Encerra de forma limpa o escutador global e o subprocesso Laya ao finalizar o ciclo de vida."""
     global _inicializado
     with _trava_inicializacao:
         try:
             servico_voz.parar_escuta()
+        except Exception:
+            pass
+        try:
+            from trabalhador_laya_local import trabalhador_laya_local
+
+            trabalhador_laya_local.encerrar()
         except Exception:
             pass
         _inicializado = False
@@ -142,44 +218,62 @@ def encerrar_servicos() -> None:
 
 @asynccontextmanager
 async def ciclo_vida_aplicacao(aplicacao: FastAPI):
-    """Gerencia a inicialização idempotente e o desligamento do backend FastAPI."""
+    """Gerencia a inicialização idempotente e o desligamento limpo do backend FastAPI."""
     inicializar_servicos()
     try:
         yield
     finally:
+        try:
+            if hasattr(transcritor, "provedor_groq") and hasattr(
+                transcritor.provedor_groq, "fechar_cliente_loop_atual"
+            ):
+                await transcritor.provedor_groq.fechar_cliente_loop_atual()
+        except Exception:
+            pass
+        try:
+            if hasattr(reescritor, "fechar_cliente_loop_atual"):
+                await reescritor.fechar_cliente_loop_atual()
+        except Exception:
+            pass
         encerrar_servicos()
 
 
 app = FastAPI(
     title="Voice Transcription Daemon & API",
     description="Backend local para transcrição universal de voz no macOS",
-    version="1.0.0",
+    version="3.1.0",
     lifespan=ciclo_vida_aplicacao,
 )
 
 def _origens_locais_permitidas() -> set[str]:
-    """Calcula o conjunto estrito de origens aceitas apenas na porta ativa de loopback."""
-    porta_ativa = int(getattr(obter_configuracoes(), "porta", 8100) or 8100)
-    return {
-        f"http://127.0.0.1:{porta_ativa}",
-        f"http://localhost:{porta_ativa}",
-        f"https://127.0.0.1:{porta_ativa}",
-        f"https://localhost:{porta_ativa}",
-    }
+    """Calcula o conjunto estrito de origens aceitas na porta configurada e na porta de bind ativa."""
+    portas = {int(getattr(obter_configuracoes(), "porta", 8100) or 8100)}
+    if _porta_bind_ativa is not None:
+        portas.add(int(_porta_bind_ativa))
+    origens: set[str] = set()
+    for p in portas:
+        origens.update(
+            {
+                f"http://127.0.0.1:{p}",
+                f"http://localhost:{p}",
+                f"http://[::1]:{p}",
+                f"https://127.0.0.1:{p}",
+                f"https://localhost:{p}",
+                f"https://[::1]:{p}",
+            }
+        )
+    return origens
 
 
 def _hosts_locais_permitidos() -> set[str]:
     """Hosts permitidos no cabeçalho Host para bloquear ataques de DNS Rebinding."""
-    porta_ativa = int(getattr(obter_configuracoes(), "porta", 8100) or 8100)
-    return {
-        f"127.0.0.1:{porta_ativa}",
-        f"localhost:{porta_ativa}",
-        f"[::1]:{porta_ativa}",
-        "127.0.0.1",
-        "localhost",
-        "[::1]",
-        "testserver",
-    }
+    portas = {int(getattr(obter_configuracoes(), "porta", 8100) or 8100)}
+    if _porta_bind_ativa is not None:
+        portas.add(int(_porta_bind_ativa))
+    hosts = {"127.0.0.1", "localhost", "[::1]", "testserver"}
+    for p in portas:
+        hosts.update({f"127.0.0.1:{p}", f"localhost:{p}", f"[::1]:{p}"})
+    return hosts
 
 
 @app.middleware("http")
@@ -189,7 +283,7 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
     acesso cross-port de outros servidores locais e payloads HTTP desproporcionais.
     """
     cabecalho_host = (requisicao.headers.get("host") or "").strip().lower()
-    if cabecalho_host and cabecalho_host not in _hosts_locais_permitidos():
+    if not cabecalho_host or cabecalho_host not in _hosts_locais_permitidos():
         registrar_evento(
             "seguranca",
             "host_bloqueado",
@@ -247,7 +341,7 @@ async def _validar_origem_local_segura(requisicao: Request, chamar_proximo):
             pass
 
     if requisicao.method == "OPTIONS" and origem_limpa in origens_permitidas:
-        resposta_preflight = JSONResponse(status_code=204, content=None)
+        resposta_preflight = Response(status_code=204)
         resposta_preflight.headers["Access-Control-Allow-Origin"] = origem.strip()
         resposta_preflight.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         resposta_preflight.headers["Access-Control-Allow-Headers"] = "Content-Type, Accept"
@@ -357,6 +451,9 @@ class AtualizacaoConfiguracoes(BaseModel):
     degraus_molho_minutos: Optional[list[int]] = Field(
         default=None, alias="groq_cooldown_steps_minutes"
     )
+    ciclos_teto_antes_permanente: Optional[int] = Field(
+        default=None, alias="groq_max_tier_cycles_before_permanent"
+    )
     dias_alerta_chave_falha: Optional[int] = Field(
         default=None, alias="groq_key_alert_after_days"
     )
@@ -426,6 +523,30 @@ class AtualizacaoConfiguracoes(BaseModel):
         le=12.0,
         alias="smart_pause_search_window_seconds",
     )
+    filtro_silencio_alucinacao_ativo: Optional[bool] = Field(
+        default=None,
+        alias="anti_hallucination_enabled",
+    )
+    modo_verificador_continuidade: Optional[str] = Field(
+        default=None,
+        alias="phrase_continuity_mode",
+    )
+    modelo_decisao_primario: Optional[str] = Field(
+        default=None,
+        alias="decision_primary_model",
+    )
+    modelo_decisao_secundario: Optional[str] = Field(
+        default=None,
+        alias="decision_secondary_model",
+    )
+    url_api_decisao: Optional[str] = Field(
+        default=None,
+        alias="decision_api_url",
+    )
+    decisao_multimodal_audio: Optional[bool] = Field(
+        default=None,
+        alias="decision_multimodal_audio",
+    )
     parada_silencio_segundos: Optional[int] = Field(
         default=None,
         alias="silence_auto_stop_seconds",
@@ -454,6 +575,14 @@ class AtualizacaoConfiguracoes(BaseModel):
         default=None,
         alias="recovery_bubble_seconds",
     )
+    duracao_bolha_recuperacao_longa_segundos: Optional[int] = Field(
+        default=None,
+        alias="recovery_bubble_long_seconds",
+    )
+    limiar_gravacao_longa_segundos: Optional[int] = Field(
+        default=None,
+        alias="recovery_long_threshold_seconds",
+    )
     exibir_toasts_nativos: Optional[bool] = Field(
         default=None,
         alias="native_toasts_enabled",
@@ -481,6 +610,14 @@ class AtualizacaoConfiguracoes(BaseModel):
     max_toasts_visiveis: Optional[int] = Field(
         default=None,
         alias="max_visible_toasts",
+    )
+    animacao_insercao_estilo: Optional[str] = Field(
+        default=None,
+        alias="insertion_animation_style",
+    )
+    animacao_insercao_intensidade: Optional[str] = Field(
+        default=None,
+        alias="insertion_animation_intensity",
     )
     auto_reiniciar_apos_erros: Optional[int] = Field(
         default=None,
@@ -532,6 +669,15 @@ class RequisicaoReordenarChavesGroq(BaseModel):
     ordem_ids: list[str] = Field(alias="order")
 
 
+class RequisicaoChaveDecisao(BaseModel):
+    """Carga para salvar a chave do verificador de continuidade no cofre 0600."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    chave_api: str = Field(alias="api_key", max_length=300)
+    apelido: str = Field(default="Gemini Decision", alias="label", max_length=80)
+
+
 class RequisicaoLimpezaAudios(BaseModel):
     """Carga para limpeza segura de arquivos de áudio antigos já enviados."""
 
@@ -579,16 +725,34 @@ def verificar_saude() -> dict[str, Any]:
     return {
         "status": "ok",
         "app": "Voice Transcription Daemon & API",
-        "version": "1.0.0",
+        "version": "3.1.0",
         "groq_key_configured": bool(obter_chave_groq()) or resumo_byok.get("chaves_ativas", 0) > 0,
         "groq_keys_available": resumo_byok.get("chaves_disponiveis", 0),
         "groq_keys_total": resumo_byok.get("total_chaves", 0),
     }
 
 
+@app.get("/desempenho")
+def obter_relatorio_desempenho() -> dict[str, Any]:
+    """Retorna mediana (p50) e p95 por etapa do pipeline (parar, OGG, STT, LLM, caçar campo, colar)."""
+    return coletor_desempenho.obter_relatorio()
+
+
 @app.get("/status")
-def obter_status_geral() -> dict[str, Any]:
-    """Retorna configurações ativas, permissões do macOS, estatísticas e diagnóstico."""
+def obter_status_geral(sem_cache: bool = Query(default=False)) -> dict[str, Any]:
+    """Retorna configurações ativas, permissões do macOS, estatísticas e diagnóstico (com cache curto 1.2s)."""
+    agora = time.monotonic()
+    with _trava_cache_status:
+        versao_inicio = int(_cache_status_snapshot.get("versao", 0))
+        if (
+            not sem_cache
+            and _cache_status_snapshot["dados"] is not None
+            and agora < float(_cache_status_snapshot["expira_em"])
+        ):
+            copia = dict(_cache_status_snapshot["dados"])
+            copia["daemon_state"] = servico_voz.obter_estado_tempo_real()
+            return copia
+
     configuracoes = obter_configuracoes()
     resposta = configuracoes.para_dicionario_api().copy()
     resposta.update(
@@ -605,15 +769,100 @@ def obter_status_geral() -> dict[str, Any]:
             "startup_diagnostics": protocolo_inicializacao.obter_ultimo_relatorio(),
             "providers_status": transcritor.obter_status_provedores(),
             "groq_byok": roteador_chaves_groq.obter_resumo(),
+            "decision_status": obter_status_cofre_decisao(),
+            "notificacoes_nao_lidas": central_notificacoes.contar_nao_lidas(),
         }
     )
+    with _trava_cache_status:
+        if int(_cache_status_snapshot.get("versao", 0)) == versao_inicio:
+            _cache_status_snapshot["dados"] = dict(resposta)
+            _cache_status_snapshot["expira_em"] = time.monotonic() + _TTL_CACHE_STATUS_SEGUNDOS
     return resposta
 
 
+@app.get("/notificacoes")
+def listar_notificacoes_rota(
+    apenas_nao_lidas: bool = Query(default=False),
+    limite: int = Query(default=50, ge=1, le=100),
+) -> dict[str, Any]:
+    """Lista alertas do sininho (quarentena permanente, erros de modelo e guarda-costas Laya)."""
+    return central_notificacoes.listar(apenas_nao_lidas=apenas_nao_lidas, limite=limite)
+
+
+@app.post("/notificacoes/marcar-lidas")
+async def marcar_notificacoes_lidas_rota(requisicao: Request) -> dict[str, Any]:
+    """Marca uma notificação específica (`id`) ou todas as notificações como lidas."""
+    try:
+        corpo = await requisicao.json()
+    except Exception:
+        corpo = {}
+    id_alvo = (corpo or {}).get("id")
+    if id_alvo:
+        id_alvo = _validar_identificador_seguro(str(id_alvo))
+    alteradas = central_notificacoes.marcar_lida(id_alvo)
+    _invalidar_cache_status()
+    return {
+        "ok": True,
+        "marcadas": alteradas,
+        **central_notificacoes.listar(),
+    }
+
+
+@app.delete("/notificacoes/{id_notificacao}")
+def remover_notificacao_rota(id_notificacao: str) -> dict[str, Any]:
+    """Remove uma notificação da central do sininho."""
+    id_limpo = _validar_identificador_seguro(id_notificacao)
+    removida = central_notificacoes.remover(id_limpo)
+    if not removida:
+        raise HTTPException(status_code=404, detail="Notificação não encontrada")
+    _invalidar_cache_status()
+    return {"ok": True, **central_notificacoes.listar()}
+
+
+@app.get("/decisao/status")
+def obter_status_decisao_rota() -> dict[str, Any]:
+    """Retorna status do verificador de continuidade (Gemini Decision 2, Laya local e VAD)."""
+    return obter_status_cofre_decisao()
+
+
+@app.post("/decisao/chave")
+def salvar_chave_decisao_rota(dados: RequisicaoChaveDecisao) -> dict[str, Any]:
+    """Armazena a chave da API de Decisão no cofre restrito (chmod 0600) fora do Git."""
+    try:
+        status = salvar_chave_decisao(dados.chave_api, apelido=dados.apelido)
+    except ValueError as erro:
+        raise HTTPException(status_code=400, detail=str(erro)) from erro
+    roteador_chaves_groq.liberar_molho(None, escopo="decisao")
+    _invalidar_cache_status()
+    return {"ok": True, "status": status}
+
+
+@app.delete("/decisao/chave")
+def remover_chave_decisao_rota() -> dict[str, Any]:
+    """Remove a chave salva no cofre de decisão local e limpa o molho residual do escopo."""
+    status = remover_chave_decisao()
+    roteador_chaves_groq.liberar_molho(None, escopo="decisao")
+    _invalidar_cache_status()
+    return {"ok": True, "status": status}
+
+
+@app.post("/decisao/testar")
+async def testar_chave_decisao_rota(requisicao: Request) -> dict[str, Any]:
+    """Executa 1 decisão curta real no modelo configurado para validar chave e latência."""
+    try:
+        corpo = await requisicao.json()
+    except Exception:
+        corpo = {}
+    modelo = (corpo or {}).get("modelo") or (corpo or {}).get("model")
+    resultado = await verificador_continuidade.testar_conexao_decision(modelo=modelo)
+    _invalidar_cache_status()
+    return {**resultado, "status": obter_status_cofre_decisao()}
+
+
 @app.get("/chaves-groq")
-def listar_chaves_groq_rota() -> dict[str, Any]:
-    """Lista todas as chaves Groq mascaradas, estado de molho e resumo do roteamento BYOK."""
-    return roteador_chaves_groq.obter_resumo()
+def listar_chaves_groq_rota(escopo: str = Query(default="stt")) -> dict[str, Any]:
+    """Lista todas as chaves Groq mascaradas, estado de molho por escopo e resumo BYOK."""
+    return roteador_chaves_groq.obter_resumo(escopo=escopo)
 
 
 @app.post("/chaves-groq")
@@ -633,6 +882,7 @@ async def adicionar_chave_groq_rota(dados: RequisicaoAdicionarChaveGroq) -> dict
     resultado_teste = None
     if dados.testar_antes and chave_criada.get("id_chave"):
         resultado_teste = await roteador_chaves_groq.testar_chave_api(chave_criada["id_chave"])
+    _invalidar_cache_status()
 
     return {
         "ok": True,
@@ -648,6 +898,7 @@ def importar_lote_chaves_groq_rota(dados: RequisicaoImportarLoteGroq) -> dict[st
     resultado = roteador_chaves_groq.importar_chaves_em_lote(dados.conteudo)
     if resultado.get("adicionadas", 0) > 0:
         transcritor.limpar_cooldown("groq", limpar_molho_byok=False)
+    _invalidar_cache_status()
     return {
         "ok": True,
         **resultado,
@@ -671,6 +922,7 @@ def atualizar_chave_groq_rota(
         raise HTTPException(status_code=404, detail="Chave Groq não encontrada")
     if dados.ativa:
         transcritor.limpar_cooldown("groq", limpar_molho_byok=False)
+    _invalidar_cache_status()
     return {
         "ok": True,
         "chave": atualizada,
@@ -683,6 +935,7 @@ def reordenar_chaves_groq_rota(dados: RequisicaoReordenarChavesGroq) -> dict[str
     """Reordena a prioridade das chaves Groq para o roteamento BYOK."""
     ordem_validada = [_validar_identificador_seguro(cid) for cid in dados.ordem_ids]
     roteador_chaves_groq.reordenar_chaves(ordem_validada)
+    _invalidar_cache_status()
     return {
         "ok": True,
         "resumo": roteador_chaves_groq.obter_resumo(),
@@ -697,6 +950,7 @@ def remover_chave_groq_rota(id_chave: str) -> dict[str, Any]:
     if not removida:
         codigo = 400 if "ambiente" in mensagem.lower() else 404
         raise HTTPException(status_code=codigo, detail=mensagem)
+    _invalidar_cache_status()
     return {
         "ok": True,
         "detalhe": mensagem,
@@ -709,6 +963,7 @@ async def testar_chave_groq_rota(id_chave: str) -> dict[str, Any]:
     """Testa conectividade e validade de uma chave Groq específica sem consumir tokens."""
     id_limpo = _validar_identificador_seguro(id_chave)
     resultado = await roteador_chaves_groq.testar_chave_api(id_limpo)
+    _invalidar_cache_status()
     return {
         **resultado,
         "resumo": roteador_chaves_groq.obter_resumo(),
@@ -717,16 +972,18 @@ async def testar_chave_groq_rota(id_chave: str) -> dict[str, Any]:
 
 @app.post("/chaves-groq/liberar-molho")
 async def liberar_molho_chaves_groq_rota(requisicao: Request) -> dict[str, Any]:
-    """Libera manualmente uma chave específica (`id_chave`) ou todas as chaves do molho."""
+    """Libera manualmente uma chave específica (`id_chave`) ou todas do molho/quarentena permanente."""
     try:
         corpo = await requisicao.json()
     except Exception:
         corpo = {}
     id_alvo = (corpo or {}).get("id_chave")
+    escopo_alvo = (corpo or {}).get("escopo")
     if id_alvo:
         id_alvo = _validar_identificador_seguro(str(id_alvo))
-    liberadas = roteador_chaves_groq.liberar_molho(id_alvo)
+    liberadas = roteador_chaves_groq.liberar_molho(id_alvo, escopo=escopo_alvo)
     transcritor.limpar_cooldown("groq", limpar_molho_byok=False)
+    _invalidar_cache_status()
     return {
         "ok": True,
         "liberadas": liberadas,
@@ -739,6 +996,7 @@ async def liberar_molho_chaves_groq_rota(requisicao: Request) -> dict[str, Any]:
 def limpar_audios_antigos_rota(dados: RequisicaoLimpezaAudios) -> dict[str, Any]:
     """Remove arquivos de áudio antigos já enviados preservando qualquer gravação pendente ou com erro."""
     resultado = gerenciador_historico.limpar_audios_antigos(dias=dados.dias)
+    _invalidar_cache_status()
     return {"ok": True, **resultado}
 
 
@@ -746,6 +1004,7 @@ def limpar_audios_antigos_rota(dados: RequisicaoLimpezaAudios) -> dict[str, Any]
 def limpar_pausa_provedores() -> dict[str, Any]:
     """Limpa manualmente qualquer pausa de cota ativa (ex.: após renovação de limite Groq)."""
     transcritor.limpar_cooldown(None, limpar_molho_byok=True)
+    _invalidar_cache_status()
     return {
         "ok": True,
         "providers_status": transcritor.obter_status_provedores(),
@@ -772,17 +1031,20 @@ def obter_diagnostico() -> dict[str, Any]:
         relatorio = protocolo_inicializacao.executar_autoteste(
             servico_voz_ref=servico_voz
         )
+        _invalidar_cache_status()
     return relatorio
 
 
 @app.post("/diagnostico/executar")
 def executar_diagnostico_agora() -> dict[str, Any]:
-    """Executa nova rodada completa do autoteste de 10 etapas com auto-reparo."""
-    return protocolo_inicializacao.executar_autoteste_com_auto_reparo(
+    """Executa nova rodada completa do autoteste de 11 etapas com auto-reparo."""
+    relatorio = protocolo_inicializacao.executar_autoteste_com_auto_reparo(
         servico_voz_ref=servico_voz,
         recarregar_audio=True,
         executar_teste_gravacao=True,
     )
+    _invalidar_cache_status()
+    return relatorio
 
 
 @app.get("/eventos")
@@ -874,6 +1136,7 @@ def remover_item_historico(id_registro: str) -> dict[str, Any]:
     )
     if not removido:
         raise HTTPException(status_code=404, detail="Registro não encontrado")
+    _invalidar_cache_status()
     return {"ok": True, "id": id_limpo, "entry_id": id_limpo}
 
 
@@ -896,11 +1159,21 @@ async def transcrever_audio_rota(dados: RequisicaoTranscricao) -> dict[str, Any]
 
     diretorio_destino = Path(config.DIRETORIO_AUDIOS)
     diretorio_destino.mkdir(parents=True, exist_ok=True)
+    try:
+        if not diretorio_destino.is_symlink():
+            os.chmod(diretorio_destino, 0o700)
+    except Exception:
+        pass
 
     id_registro = str(uuid.uuid4())
     extensao = _extensao_por_tipo_mime(dados.tipo_mime)
     caminho_audio = diretorio_destino / f"{id_registro}{extensao}"
     caminho_audio.write_bytes(dados_binarios_audio)
+    try:
+        if not caminho_audio.is_symlink():
+            os.chmod(caminho_audio, 0o600)
+    except Exception:
+        pass
 
     configuracoes = obter_configuracoes()
     idioma = dados.idioma or configuracoes.idioma
@@ -935,6 +1208,7 @@ async def transcrever_audio_rota(dados: RequisicaoTranscricao) -> dict[str, Any]
             provedor=resultado_transcricao.get("provider"),
             caminho_audio=str(caminho_audio),
         )
+        _invalidar_cache_status()
         return {
             "ok": False,
             "entry_id": id_registro,
@@ -952,6 +1226,7 @@ async def transcrever_audio_rota(dados: RequisicaoTranscricao) -> dict[str, Any]
             tempo_ms,
             caminho_audio=str(caminho_audio),
         )
+        _invalidar_cache_status()
         return {
             "ok": True,
             "entry_id": id_registro,
@@ -982,6 +1257,7 @@ async def transcrever_audio_rota(dados: RequisicaoTranscricao) -> dict[str, Any]
         provedor=resultado_transcricao.get("provider"),
         caminho_audio=str(caminho_audio),
     )
+    _invalidar_cache_status()
 
     return {
         "ok": True,
@@ -1056,6 +1332,7 @@ async def repetir_transcricao_rota(id_registro: str) -> dict[str, Any]:
             mensagem_erro,
             provedor=resultado_transcricao.get("provider"),
         )
+        _invalidar_cache_status()
         return {"ok": False, "error": mensagem_erro}
 
     texto_bruto = (resultado_transcricao.get("text") or "").strip()
@@ -1077,6 +1354,7 @@ async def repetir_transcricao_rota(id_registro: str) -> dict[str, Any]:
         provedor=resultado_transcricao.get("provider"),
         caminho_audio=str(caminho_seguro) if caminho_seguro is not None else registro.get("audio_path"),
     )
+    _invalidar_cache_status()
 
     return {
         "ok": True,
@@ -1103,8 +1381,14 @@ def atualizar_configuracoes_rota(dados: AtualizacaoConfiguracoes) -> dict[str, A
                 status_code=400,
                 detail="Por segurança, o servidor local aceita apenas endereços loopback (127.0.0.1 ou localhost).",
             )
+    if "url_api_decisao" in atualizacoes:
+        url_ok, detalhe_url = validar_url_api_decisao(str(atualizacoes["url_api_decisao"] or ""))
+        if not url_ok:
+            raise HTTPException(status_code=400, detail=detalhe_url)
+        atualizacoes["url_api_decisao"] = detalhe_url
 
     atualizado = atualizar_configuracoes(atualizacoes)
+    _invalidar_cache_status()
 
     if dados.iniciar_no_login is not None:
         if dados.iniciar_no_login:
@@ -1114,6 +1398,8 @@ def atualizar_configuracoes_rota(dados: AtualizacaoConfiguracoes) -> dict[str, A
 
     if dados.modo_roteamento_groq is not None:
         transcritor.limpar_cooldown("groq", limpar_molho_byok=False)
+
+    _invalidar_cache_status()
 
     if (
         dados.estilo_overlay is not None
@@ -1232,19 +1518,57 @@ async def testar_estilo_toasts_rota(requisicao: Request) -> dict[str, Any]:
     return {"ok": True, "toast_style": estilo}
 
 
+@app.get("/visual/animacoes-insercao")
+def listar_animacoes_insercao_rota() -> dict[str, Any]:
+    """Retorna catálogo de personagens/estilos de animação de inserção e preferência ativa."""
+    cfg = obter_configuracoes()
+    return {
+        "estilo_ativo": getattr(cfg, "animacao_insercao_estilo", "raio"),
+        "intensidade": getattr(cfg, "animacao_insercao_intensidade", "sutil"),
+        "catalogo": listar_catalogo_animacoes(),
+    }
+
+
+@app.post("/visual/testar-animacao-insercao")
+async def testar_animacao_insercao_rota(requisicao: Request) -> dict[str, Any]:
+    """Dispara prévia imediata de uma animação de inserção no cursor ou no centro da tela."""
+    try:
+        corpo = await requisicao.json()
+    except Exception:
+        corpo = {}
+    cfg = obter_configuracoes()
+    estilo = str((corpo or {}).get("style") or (corpo or {}).get("estilo") or getattr(cfg, "animacao_insercao_estilo", "raio"))
+    intensidade = str((corpo or {}).get("intensity") or (corpo or {}).get("intensidade") or getattr(cfg, "animacao_insercao_intensidade", "sutil"))
+
+    from input_hunter import obter_coordenada_cursor_ou_campo_focado
+
+    coord = obter_coordenada_cursor_ou_campo_focado()
+    estilo_disparado = motor_animacoes_insercao.disparar_na_colagem(
+        alvo_x=float(coord.get("x", 720.0)),
+        alvo_y=float(coord.get("y", 420.0)),
+        estilo_forcado=estilo,
+        intensidade_forcada=intensidade,
+    )
+    return {
+        "ok": estilo_disparado is not None,
+        "estilo_disparado": estilo_disparado,
+        "origem_coordenada": coord.get("origem"),
+    }
+
+
 @app.get("/logs")
 def obter_logs_aplicacao(
-    limit: int = Query(200, ge=10, le=1000),
-    level: Optional[str] = Query(None, max_length=20),
-    module: Optional[str] = Query(None, max_length=64),
-    query: Optional[str] = Query(None, max_length=120),
+    limite: int = Query(200, ge=10, le=1000, alias="limit"),
+    nivel: Optional[str] = Query(None, max_length=20, alias="level"),
+    modulo: Optional[str] = Query(None, max_length=64, alias="module"),
+    busca: Optional[str] = Query(None, max_length=120, alias="query"),
 ) -> dict[str, Any]:
     """Retorna as linhas mais recentes do log estruturado `aplicativo.log` com redação garantida."""
     return ler_ultimas_linhas_log(
-        limite=limit,
-        nivel=level,
-        modulo=module,
-        busca=query,
+        limite=limite,
+        nivel=nivel,
+        modulo=modulo,
+        busca=busca,
     )
 
 
@@ -1303,6 +1627,15 @@ def servir_arquivo_audio(id_registro: str) -> FileResponse:
     )
 
 
+# Monta os ativos de animação vetorial (SVGs/PNGs de licença limpa) antes do mount raiz
+DIRETORIO_ASSETS_ANIMACOES = Path(__file__).resolve().parent.parent / "assets" / "animacoes"
+if DIRETORIO_ASSETS_ANIMACOES.exists():
+    app.mount(
+        "/assets/animacoes",
+        StaticFiles(directory=str(DIRETORIO_ASSETS_ANIMACOES)),
+        name="assets_animacoes",
+    )
+
 # Monta os arquivos estáticos do painel web na raiz
 DIRETORIO_FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 DIRETORIO_FRONTEND.mkdir(parents=True, exist_ok=True)
@@ -1339,6 +1672,7 @@ def encerrar_porta_zumbi(porta: int) -> None:
 
 def iniciar_servidor() -> None:
     """Inicia o servidor HTTP Uvicorn sempre em loopback na porta configurada."""
+    global _porta_bind_ativa
     configuracoes = obter_configuracoes()
     host_seguro = (
         configuracoes.endereco_host
@@ -1346,6 +1680,7 @@ def iniciar_servidor() -> None:
         else "127.0.0.1"
     )
     porta_segura = int(configuracoes.porta) if 1024 <= int(configuracoes.porta or 0) <= 65535 else 8100
+    _porta_bind_ativa = porta_segura
     encerrar_porta_zumbi(porta_segura)
     uvicorn.run(
         app,
@@ -1360,7 +1695,8 @@ def iniciar_aplicativo() -> None:
     configuracoes = obter_configuracoes()
     encerrar_porta_zumbi(configuracoes.porta)
 
-    inicializar_servicos()
+    # Libera o atalho imediatamente e roda o autoteste de 11 etapas em segundo plano
+    inicializar_servicos(autoteste_em_segundo_plano=True)
 
     tarefa_servidor = threading.Thread(target=iniciar_servidor, daemon=True)
     tarefa_servidor.start()

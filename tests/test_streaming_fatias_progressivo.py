@@ -305,6 +305,7 @@ def test_streaming_preserva_ordem_exata_quando_foco_cai_e_retorna(
             "progressive_transcription_enabled": True,
             "progressive_insertion_enabled": True,
             "progressive_rewrite_enabled": False,
+            "phrase_continuity_mode": "corte_seco",
         }
     )
 

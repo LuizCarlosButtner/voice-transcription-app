@@ -29,6 +29,7 @@ const ORDEM_ETAPAS_DIAGNOSTICO = [
   "roteador_byok_e_molho",
   "pipeline_streaming_e_toasts",
   "seguranca_local_e_segredos",
+  "verificador_continuidade_e_laya",
 ];
 
 const estadoPainel = {
@@ -174,7 +175,38 @@ const campoJanelaPausa = document.getElementById("setting-smart-pause-window");
 const campoMaxTentativas = document.getElementById("setting-max-retries");
 const campoParadaSilencio = document.getElementById("setting-silence-stop");
 const campoBolhaSegundos = document.getElementById("setting-bubble-seconds");
+const campoBolhaLongaSegundos = document.getElementById("setting-bubble-long-seconds");
+const campoLimiarLongaSegundos = document.getElementById("setting-long-threshold-seconds");
+const campoAntiAlucinacao = document.getElementById("setting-anti-hallucination");
 const campoAutoReiniciar = document.getElementById("setting-auto-restart");
+
+// Referências Slider de Fatias, Animações de Inserção, Decisão e Sininho
+const sliderTamanhoFatia = document.getElementById("slider-tamanho-fatia");
+const valorSliderTamanhoFatia = document.getElementById("slider-tamanho-fatia-valor");
+const galeriaAnimacoesInsercao = document.getElementById("galeria-animacoes-insercao");
+const seletorIntensidadeAnimacao = document.getElementById("select-intensidade-animacao");
+const botaoTestarAnimacaoInsercao = document.getElementById("btn-testar-animacao-insercao");
+const contadorAbaNotificacoes = document.getElementById("tab-notifications-count");
+const listaNotificacoesCentral = document.getElementById("lista-notificacoes-central");
+const botaoAtualizarNotificacoes = document.getElementById("btn-atualizar-notificacoes");
+const botaoMarcarTodasLidas = document.getElementById("btn-marcar-todas-lidas");
+const resumoDecisaoSubtitulo = document.getElementById("resumo-decisao-subtitulo");
+const seloStatusDecisao = document.getElementById("badge-status-decisao");
+const seletorModoDecisao = document.getElementById("decisao-modo-select");
+const decisaoModeloPrimario = document.getElementById("decisao-modelo-primario");
+const decisaoModeloSecundario = document.getElementById("decisao-modelo-secundario");
+const decisaoUrlCustomizada = document.getElementById("decisao-url-customizada");
+const decisaoNovaChave = document.getElementById("decisao-nova-chave");
+const decisaoMultimodalAudio = document.getElementById("decisao-multimodal-audio");
+const botaoSalvarChaveDecisao = document.getElementById("btn-salvar-chave-decision");
+const botaoSalvarRegrasDecisao = document.getElementById("btn-salvar-regras-decision");
+const botaoTestarDecisao = document.getElementById("btn-testar-decision");
+
+let catalogoAnimacoesCache = [];
+let estiloAnimacaoInsercaoAtivo = "raio";
+let formularioDecisaoSujo = false;
+let ultimoValorSliderFatia = 60;
+let reativarMotorOndas = null;
 const campoTranscricaoProgressiva = document.getElementById("setting-progressive-transcription");
 const campoInsercaoProgressiva = document.getElementById("setting-progressive-insertion");
 const campoReescritaProgressiva = document.getElementById("setting-progressive-rewrite");
@@ -195,6 +227,7 @@ const botaoSalvarAjustes = document.getElementById("btn-save-settings");
 const botaoRestaurarAjustes = document.getElementById("btn-reset-settings");
 const conteinerNotificacoes = document.getElementById("toast-container");
 const anunciadorAcessivel = document.getElementById("anunciador-acessivel");
+const anunciadorAlertaAcessivel = document.getElementById("anunciador-alerta-acessivel");
 
 const consoleLogsApp = document.getElementById("console-logs-app");
 const metaArquivoLogs = document.getElementById("logs-meta-arquivo");
@@ -213,16 +246,25 @@ let formularioByokSujo = false;
 
 document.addEventListener("DOMContentLoaded", () => {
   configurarOuvintesEventos();
+  sincronizarSliderTamanhoFatia(true, 60);
   redimensionarCanvasAltaDefinicao();
   iniciarMotorOndasBrancas();
   carregarStatus(false);
   carregarHistorico(false, true);
+  carregarCatalogoAnimacoesInsercao();
+  carregarNotificacoesCentral(true);
   conectarFluxoEventosTempoReal();
 
   const aplicarHashAba = () => {
     if (window.location.hash === "#saude") {
       const botaoSaude = document.getElementById("aba-btn-saude");
       if (botaoSaude) ativarAba(botaoSaude);
+    } else if (window.location.hash === "#notificacoes") {
+      const botaoNotif = document.getElementById("aba-btn-notificacoes");
+      if (botaoNotif) {
+        ativarAba(botaoNotif);
+        carregarNotificacoesCentral(false);
+      }
     }
   };
   aplicarHashAba();
@@ -237,12 +279,309 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 4500);
 });
 
+function formatarDuracaoFatiaLegivel(segundos) {
+  const s = Number(segundos) || 0;
+  if (s <= 0) return "Desligado (áudio único)";
+  if (s < 60) return `${s}s`;
+  const min = Math.floor(s / 60);
+  const resto = s % 60;
+  return resto === 0 ? `${min} min (${s}s)` : `${min}m ${resto}s`;
+}
+
+function sincronizarSliderTamanhoFatia(ativo, segundos) {
+  if (!sliderTamanhoFatia) return;
+  const valorExibido = ativo ? Math.max(30, Math.min(300, Number(segundos) || 60)) : 0;
+  ultimoValorSliderFatia = valorExibido;
+  sliderTamanhoFatia.value = String(valorExibido);
+  sliderTamanhoFatia.style.setProperty("--attr-min", sliderTamanhoFatia.min || "0");
+  sliderTamanhoFatia.style.setProperty("--attr-max", sliderTamanhoFatia.max || "300");
+  sliderTamanhoFatia.style.setProperty("--control-value", String(valorExibido));
+  const texto = formatarDuracaoFatiaLegivel(valorExibido);
+  sliderTamanhoFatia.setAttribute("aria-valuetext", texto);
+  if (valorSliderTamanhoFatia) valorSliderTamanhoFatia.textContent = texto;
+}
+
+async function carregarCatalogoAnimacoesInsercao() {
+  if (!galeriaAnimacoesInsercao) return;
+  try {
+    const resp = await fetch(`${BASE_API}/visual/animacoes-insercao`);
+    if (!resp.ok) return;
+    const dados = await resp.json();
+    catalogoAnimacoesCache = Array.isArray(dados.catalogo) ? dados.catalogo : [];
+    estiloAnimacaoInsercaoAtivo = dados.estilo_ativo || "raio";
+    if (seletorIntensidadeAnimacao && dados.intensidade) {
+      seletorIntensidadeAnimacao.value = dados.intensidade;
+    }
+    renderizarGaleriaAnimacoesInsercao();
+  } catch {
+    // Silencioso
+  }
+}
+
+function renderizarGaleriaAnimacoesInsercao() {
+  if (!galeriaAnimacoesInsercao) return;
+  const extras = [
+    { id: "aleatorio", nome: "Aleatório", arquetipo: "sorteio", svg_url: "/assets/animacoes/svg/raio.svg" },
+    { id: "desativado", nome: "Desativado", arquetipo: "nenhum", svg_url: "" },
+  ];
+  const todos = [...catalogoAnimacoesCache, ...extras];
+  galeriaAnimacoesInsercao.innerHTML = todos.map((item) => {
+    const ativo = item.id === estiloAnimacaoInsercaoAtivo;
+    const midia = item.svg_url
+      ? `<img src="${escaparHtml(item.svg_url)}" alt="" width="44" height="44" loading="lazy">`
+      : `<div style="width:44px;height:44px;display:grid;place-items:center;font-size:20px;opacity:0.65;">⊘</div>`;
+    return `
+      <button type="button" class="cartao-animacao-insercao${ativo ? " ativo" : ""}" data-animacao-estilo="${escaparHtml(item.id)}" aria-pressed="${ativo ? "true" : "false"}">
+        ${midia}
+        <strong>${escaparHtml(item.nome)}</strong>
+        <span>${escaparHtml(item.arquetipo.replace("_", " "))}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+async function carregarNotificacoesCentral(silencioso = false) {
+  try {
+    const resp = await fetch(`${BASE_API}/notificacoes`);
+    if (!resp.ok) return;
+    const dados = await resp.json();
+    const naoLidas = Number(dados.nao_lidas || 0);
+    if (contadorAbaNotificacoes) {
+      contadorAbaNotificacoes.textContent = String(naoLidas);
+      contadorAbaNotificacoes.classList.toggle("badge-sino-alerta", naoLidas > 0);
+      contadorAbaNotificacoes.classList.toggle("badge-sino-zero", naoLidas === 0);
+    }
+    if (!listaNotificacoesCentral) return;
+    const itens = Array.isArray(dados.notificacoes) ? dados.notificacoes : [];
+    if (itens.length === 0) {
+      listaNotificacoesCentral.innerHTML = `<div class="empty-state"><p>Nenhum alerta registrado no sininho. Tudo operando normalmente.</p></div>`;
+      return;
+    }
+    listaNotificacoesCentral.innerHTML = itens.map((n) => {
+      const idSeg = escaparHtml(n.id);
+      const idChaveSeg = escaparHtml(n.id_chave || "");
+      const escopoSeg = escaparHtml(n.escopo || "");
+      const botoesAcao = [];
+      if (idChaveSeg && (n.acoes || []).includes("testar_chave")) {
+        botoesAcao.push(`<button type="button" class="btn btn-outline btn-sm" data-notif-acao="testar_chave" data-id-chave="${idChaveSeg}">Testar chave</button>`);
+      }
+      if ((n.acoes || []).includes("testar_decisao")) {
+        botoesAcao.push(`<button type="button" class="btn btn-outline btn-sm" data-notif-acao="testar_decisao">Testar Decision 2</button>`);
+      }
+      if (idChaveSeg && (n.acoes || []).includes("liberar_molho")) {
+        botoesAcao.push(`<button type="button" class="btn btn-outline btn-sm" data-notif-acao="liberar_molho" data-id-chave="${idChaveSeg}" data-escopo="${escopoSeg}">Liberar quarentena</button>`);
+      }
+      if (!n.lida) {
+        botoesAcao.push(`<button type="button" class="btn btn-ghost btn-sm" data-notif-acao="marcar_lida" data-notif-id="${idSeg}">Marcar lida</button>`);
+      }
+      botoesAcao.push(`<button type="button" class="btn btn-danger-ghost btn-sm" data-notif-acao="remover" data-notif-id="${idSeg}">Excluir</button>`);
+      return `
+        <article class="cartao-notificacao-sino${n.lida ? "" : " nao-lida"}">
+          <div class="notificacao-sino-topo">
+            <div>
+              <strong>🔔 ${escaparHtml(n.titulo)}</strong>
+              ${n.escopo ? `<span class="badge badge-neutral">${escaparHtml(n.escopo.toUpperCase())}</span>` : ""}
+              ${n.ocorrencias > 1 ? `<span class="badge badge-warning">${n.ocorrencias}x</span>` : ""}
+            </div>
+            <span class="chave-mascara">${formatarHorarioLocal(n.atualizado_em || n.criado_em)}</span>
+          </div>
+          <p class="descricao-pagina">${escaparHtml(n.mensagem || "")}</p>
+          <div class="notificacao-sino-acoes">${botoesAcao.join("")}</div>
+        </article>
+      `;
+    }).join("");
+  } catch (erro) {
+    if (!silencioso) exibirNotificacao(`Falha ao carregar alertas: ${erro.message}`, "erro");
+  }
+}
+
+function renderizarPainelDecisao(statusDec) {
+  if (!statusDec || typeof statusDec !== "object") return;
+  if (seloStatusDecisao) {
+    const okChave = Boolean(statusDec.chave_configurada);
+    seloStatusDecisao.textContent = okChave
+      ? `${statusDec.modelo_primario || "gemini-decision-2"} · Cofre OK`
+      : "Chave ausente (failover Laya/VAD)";
+    seloStatusDecisao.className = `badge ${okChave ? "badge-success" : "badge-warning"}`;
+  }
+  if (resumoDecisaoSubtitulo) {
+    const layaTxt = statusDec.laya_local_instalado ? `Laya local (${statusDec.laya_local_estado || "ocioso"})` : "Laya ausente";
+    resumoDecisaoSubtitulo.textContent = `Modo: ${statusDec.modo_ativo} · Primário: ${statusDec.modelo_primario} · Failover: ${layaTxt} → VAD v2.`;
+  }
+  if (!formularioDecisaoSujo) {
+    const focado = document.activeElement;
+    if (seletorModoDecisao && focado !== seletorModoDecisao) seletorModoDecisao.value = statusDec.modo_ativo || "decision_api";
+    if (decisaoModeloPrimario && focado !== decisaoModeloPrimario) decisaoModeloPrimario.value = statusDec.modelo_primario || "gemini-decision-2";
+    if (decisaoModeloSecundario && focado !== decisaoModeloSecundario) decisaoModeloSecundario.value = statusDec.modelo_secundario || "";
+    if (decisaoUrlCustomizada && focado !== decisaoUrlCustomizada) decisaoUrlCustomizada.value = statusDec.url_customizada || "";
+    if (decisaoMultimodalAudio) decisaoMultimodalAudio.checked = Boolean(statusDec.multimodal_audio);
+  }
+}
+
 function configurarOuvintesEventos() {
+  // Eventos do slider de fatias (30s–5min; descendo <30s gruda no 0, subindo de 0 salta para 30s — teclado acessível WCAG 2.1.1)
+  sliderTamanhoFatia?.addEventListener("input", () => {
+    const bruto = parseInt(sliderTamanhoFatia.value, 10) || 0;
+    let ajustado = Math.min(300, Math.max(0, bruto));
+    if (bruto > 0 && bruto < 30) {
+      ajustado = ultimoValorSliderFatia === 0 ? 30 : 0;
+    }
+    if (ajustado !== bruto) sliderTamanhoFatia.value = String(ajustado);
+    sincronizarSliderTamanhoFatia(ajustado >= 30, ajustado || 60);
+  });
+  sliderTamanhoFatia?.addEventListener("change", async () => {
+    const valor = parseInt(sliderTamanhoFatia.value, 10) || 0;
+    const segEnviar = valor < 30 ? 0 : Math.min(300, valor);
+    await enviarAjusteRapido(
+      { chunk_seconds: segEnviar },
+      segEnviar === 0 ? "Fatiamento desligado (áudio único)." : `Fatias ajustadas para ${formatarDuracaoFatiaLegivel(segEnviar)}.`
+    );
+  });
+
+  // Eventos da galeria de animações de inserção
+  galeriaAnimacoesInsercao?.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest(".cartao-animacao-insercao");
+    if (!btn) return;
+    const estilo = btn.dataset.animacaoEstilo || "raio";
+    estiloAnimacaoInsercaoAtivo = estilo;
+    renderizarGaleriaAnimacoesInsercao();
+    await enviarAjusteRapido({ insertion_animation_style: estilo }, `Animação de inserção: ${btn.querySelector("strong")?.textContent || estilo}.`);
+  });
+  seletorIntensidadeAnimacao?.addEventListener("change", async () => {
+    await enviarAjusteRapido(
+      { insertion_animation_intensity: seletorIntensidadeAnimacao.value || "sutil" },
+      `Intensidade da animação: ${seletorIntensidadeAnimacao.value}.`
+    );
+  });
+  botaoTestarAnimacaoInsercao?.addEventListener("click", async () => {
+    try {
+      const resp = await fetch(`${BASE_API}/visual/testar-animacao-insercao`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          style: estiloAnimacaoInsercaoAtivo,
+          intensity: seletorIntensidadeAnimacao?.value || "sutil",
+        }),
+      });
+      const dados = await resp.json();
+      exibirNotificacao(
+        dados.ok ? `Prévia disparada (${dados.estilo_disparado}) no cursor!` : "Animação desativada — escolha um estilo.",
+        dados.ok ? "sucesso" : "alerta"
+      );
+    } catch (erro) {
+      exibirNotificacao(`Erro ao testar animação: ${erro.message}`, "erro");
+    }
+  });
+
+  // Eventos da Central de Notificações (Sininho)
+  document.getElementById("aba-btn-notificacoes")?.addEventListener("click", () => carregarNotificacoesCentral(false));
+  botaoAtualizarNotificacoes?.addEventListener("click", () => carregarNotificacoesCentral(false));
+  botaoMarcarTodasLidas?.addEventListener("click", async () => {
+    await fetch(`${BASE_API}/notificacoes/marcar-lidas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    await carregarNotificacoesCentral(false);
+    exibirNotificacao("Todos os alertas marcados como lidos.", "sucesso");
+  });
+  listaNotificacoesCentral?.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("[data-notif-acao]");
+    if (!btn) return;
+    const acao = btn.dataset.notifAcao;
+    if (acao === "marcar_lida") {
+      await fetch(`${BASE_API}/notificacoes/marcar-lidas`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: btn.dataset.notifId }) });
+      carregarNotificacoesCentral(false);
+    } else if (acao === "remover") {
+      await fetch(`${BASE_API}/notificacoes/${encodeURIComponent(btn.dataset.notifId || "")}`, { method: "DELETE" });
+      carregarNotificacoesCentral(false);
+    } else if (acao === "testar_chave") {
+      await testarChaveByok(btn.dataset.idChave, btn);
+      await carregarNotificacoesCentral(true);
+    } else if (acao === "testar_decisao") {
+      btn.disabled = true;
+      try {
+        const resp = await fetch(`${BASE_API}/decisao/testar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ modelo: (decisaoModeloPrimario?.value || "").trim() || "gemini-decision-2" }),
+        });
+        const dados = await resp.json();
+        if (dados.status) renderizarPainelDecisao(dados.status);
+        exibirNotificacao(dados.detalhe || (dados.ok ? "Decision 2 OK!" : "Falha no teste"), dados.ok ? "sucesso" : "erro");
+      } catch (erro) {
+        exibirNotificacao(`Erro ao testar Decision 2: ${erro.message}`, "erro");
+      } finally {
+        btn.disabled = false;
+      }
+      await carregarNotificacoesCentral(true);
+    } else if (acao === "liberar_molho") {
+      await liberarMolhoChaveByok(btn.dataset.idChave, btn.dataset.escopo || null);
+      await carregarNotificacoesCentral(false);
+    }
+  });
+
+  // Eventos do Verificador de Continuidade (Gemini Decision 2)
+  [seletorModoDecisao, decisaoModeloPrimario, decisaoModeloSecundario, decisaoUrlCustomizada, decisaoMultimodalAudio].forEach((el) => {
+    el?.addEventListener("change", () => { formularioDecisaoSujo = true; });
+    el?.addEventListener("input", () => { formularioDecisaoSujo = true; });
+  });
+  botaoSalvarRegrasDecisao?.addEventListener("click", async () => {
+    await enviarAjusteRapido(
+      {
+        phrase_continuity_mode: seletorModoDecisao?.value || "decision_api",
+        decision_primary_model: (decisaoModeloPrimario?.value || "").trim() || "gemini-decision-2",
+        decision_secondary_model: (decisaoModeloSecundario?.value || "").trim(),
+        decision_api_url: (decisaoUrlCustomizada?.value || "").trim(),
+        decision_multimodal_audio: Boolean(decisaoMultimodalAudio?.checked),
+      },
+      "Configurações do verificador de continuidade salvas."
+    );
+    formularioDecisaoSujo = false;
+    carregarStatus(true);
+  });
+  botaoSalvarChaveDecisao?.addEventListener("click", async () => {
+    const chave = (decisaoNovaChave?.value || "").trim();
+    if (!chave) {
+      exibirNotificacao("Cole uma chave válida antes de salvar.", "alerta");
+      return;
+    }
+    try {
+      const resp = await fetch(`${BASE_API}/decisao/chave`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: chave, label: "Gemini Decision" }),
+      });
+      const dados = await resp.json();
+      if (!resp.ok) throw new Error(dados.detail || `HTTP ${resp.status}`);
+      if (decisaoNovaChave) decisaoNovaChave.value = "";
+      if (dados.status) renderizarPainelDecisao(dados.status);
+      exibirNotificacao("Chave Decision salva no cofre local (0600).", "sucesso");
+    } catch (erro) {
+      exibirNotificacao(`Erro ao salvar chave Decision: ${erro.message}`, "erro");
+    }
+  });
+  botaoTestarDecisao?.addEventListener("click", async () => {
+    if (botaoTestarDecisao) botaoTestarDecisao.disabled = true;
+    try {
+      const resp = await fetch(`${BASE_API}/decisao/testar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelo: (decisaoModeloPrimario?.value || "").trim() || "gemini-decision-2" }),
+      });
+      const dados = await resp.json();
+      if (dados.status) renderizarPainelDecisao(dados.status);
+      exibirNotificacao(dados.detalhe || (dados.ok ? "Decision 2 OK!" : "Falha no teste"), dados.ok ? "sucesso" : "erro");
+    } catch (erro) {
+      exibirNotificacao(`Erro ao testar Decision 2: ${erro.message}`, "erro");
+    } finally {
+      if (botaoTestarDecisao) botaoTestarDecisao.disabled = false;
+    }
+  });
+
   botaoAtualizarTudo?.addEventListener("click", () => {
     formularioAjustesSujo = false;
     formularioByokSujo = false;
+    formularioDecisaoSujo = false;
     carregarStatus(false);
     carregarHistorico(false, true);
+    carregarNotificacoesCentral(true);
     exibirNotificacao("Dados sincronizados.", "info");
   });
 
@@ -276,9 +615,22 @@ function configurarOuvintesEventos() {
   botoesAbas.forEach((botao, indice) => {
     botao.addEventListener("click", () => ativarAba(botao));
     botao.addEventListener("keydown", (evento) => {
-      if (evento.key !== "ArrowRight" && evento.key !== "ArrowLeft") return;
+      if (evento.key === "Home") {
+        evento.preventDefault();
+        ativarAba(botoesAbas[0]);
+        botoesAbas[0].focus();
+        return;
+      }
+      if (evento.key === "End") {
+        evento.preventDefault();
+        const ultimo = botoesAbas[botoesAbas.length - 1];
+        ativarAba(ultimo);
+        ultimo.focus();
+        return;
+      }
+      if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(evento.key)) return;
       evento.preventDefault();
-      const deslocamento = evento.key === "ArrowRight" ? 1 : -1;
+      const deslocamento = (evento.key === "ArrowRight" || evento.key === "ArrowDown") ? 1 : -1;
       const proximo = botoesAbas[(indice + deslocamento + botoesAbas.length) % botoesAbas.length];
       ativarAba(proximo);
       proximo.focus();
@@ -342,10 +694,11 @@ function configurarOuvintesEventos() {
     const ativo = Boolean(e.target.checked);
     enviarAjusteRapido(
       {
+        chunk_backup_enabled: ativo,
         progressive_transcription_enabled: ativo,
         progressive_insertion_enabled: ativo,
       },
-      ativo ? "Streaming progressivo por fatias ativado." : "Streaming progressivo desativado."
+      ativo ? "Streaming por fatias reativado (padrão 1 min)." : "Fatiamento e streaming desativados (áudio único)."
     );
   });
 
@@ -485,7 +838,8 @@ function ativarAba(botaoSelecionado) {
   });
   if (idAlvo === "tab-studio") {
     redimensionarCanvasAltaDefinicao();
-  } else if (idAlvo === "tab-saude") {
+    if (typeof reativarMotorOndas === "function") reativarMotorOndas();
+  } else if (idAlvo === "tab-health") {
     carregarLogsAplicativo();
   }
 }
@@ -604,7 +958,7 @@ function aplicarEstadoTempoRealDaemon(estadoRemoto) {
       botaoMicrofonePrincipal?.classList.remove("recording", "processing");
       atualizarRotuloEstadoGravacao("Pronto para ouvir", "ocioso");
       carregarHistorico(true, false);
-      carregarStatus(true);
+      carregarStatus(true, true);
     } else {
       modoVisualCanvas = "idle";
     }
@@ -634,9 +988,10 @@ function atualizarRotuloEstadoGravacao(mensagem, variante) {
 // ============================================================================
 // REST API
 // ============================================================================
-async function carregarStatus(emSegundoPlano = false) {
+async function carregarStatus(emSegundoPlano = false, ignorarCache = false) {
   try {
-    const resposta = await fetch(`${BASE_API}/status`);
+    const urlStatus = ignorarCache ? `${BASE_API}/status?sem_cache=true` : `${BASE_API}/status`;
+    const resposta = await fetch(urlStatus);
     if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
     const dados = await resposta.json();
     estadoPainel.configuracoes = dados;
@@ -647,6 +1002,13 @@ async function carregarStatus(emSegundoPlano = false) {
     if (dados.daemon_state) aplicarEstadoTempoRealDaemon(dados.daemon_state);
     if (dados.providers_status) renderizarStatusMotores(dados.providers_status);
     if (dados.groq_byok) renderizarPainelByok(dados.groq_byok);
+    if (dados.decision_status) renderizarPainelDecisao(dados.decision_status);
+    if (typeof dados.notificacoes_nao_lidas === "number" && contadorAbaNotificacoes) {
+      const n = dados.notificacoes_nao_lidas;
+      contadorAbaNotificacoes.textContent = String(n);
+      contadorAbaNotificacoes.classList.toggle("badge-sino-alerta", n > 0);
+      contadorAbaNotificacoes.classList.toggle("badge-sino-zero", n === 0);
+    }
     if (dados.startup_diagnostics) renderizarPainelDiagnostico(dados.startup_diagnostics, dados.permissions);
     else if (!emSegundoPlano) carregarDiagnostico();
   } catch {
@@ -690,7 +1052,7 @@ async function executarAutotesteAgora() {
     if (botaoExecutarAutoteste) {
       botaoExecutarAutoteste.disabled = false;
       const span = botaoExecutarAutoteste.querySelector("span");
-      if (span) span.textContent = "Executar bateria (10 testes)";
+      if (span) span.textContent = "Executar bateria (11 testes)";
     }
   }
 }
@@ -713,7 +1075,7 @@ async function enviarAjusteRapido(carga, mensagemSucesso) {
 }
 
 async function salvarRegrasByok() {
-  const degraus = (byokDegrausMolho?.value || "10, 30, 120, 1200")
+  const degraus = (byokDegrausMolho?.value || "5, 10, 120, 720")
     .split(/[,;]+/)
     .map((x) => parseInt(x.trim(), 10))
     .filter((n) => Number.isFinite(n) && n >= 1);
@@ -722,7 +1084,7 @@ async function salvarRegrasByok() {
     groq_routing_mode: byokModoRoteamento?.value || "roteamento_byok",
     groq_routing_strategy: byokEstrategiaRoteamento?.value || "prioridade",
     groq_errors_before_cooldown: Math.max(1, parseInt(byokErrosMolho?.value || "2", 10) || 2),
-    groq_cooldown_steps_minutes: degraus.length ? degraus : [10, 30, 120, 1200],
+    groq_cooldown_steps_minutes: degraus.length ? degraus : [5, 10, 120, 720],
     groq_key_alert_after_days: Math.max(1, parseInt(byokDiasAlerta?.value || "1", 10) || 1),
     groq_key_alerts_per_day: Math.max(0, parseInt(byokAlertasDia?.value || "2", 10) || 0),
     groq_immediate_cooldown_on_429: Boolean(byokMolho429?.checked),
@@ -820,12 +1182,15 @@ async function testarChaveByok(idChave, botao) {
   }
 }
 
-async function liberarMolhoChaveByok(idChave) {
+async function liberarMolhoChaveByok(idChave, escopo = null) {
   try {
+    const corpo = {};
+    if (idChave) corpo.id_chave = idChave;
+    if (escopo) corpo.escopo = escopo;
     const resp = await fetch(`${BASE_API}/chaves-groq/liberar-molho`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(idChave ? { id_chave: idChave } : {}),
+      body: JSON.stringify(corpo),
     });
     const dados = await resp.json();
     if (dados.resumo) renderizarPainelByok(dados.resumo);
@@ -914,8 +1279,10 @@ function renderizarPainelByok(resumo) {
 
   if (resumoByokSubtitulo) {
     const modoTxt = resumo.modo_roteamento === "unica" ? "Conta Única" : "Roteamento Automático BYOK";
-    const degrausTxt = (resumo.degraus_molho_minutos || [10, 30, 120, 1200]).map((m) => (m >= 60 ? `${Math.round(m / 60)}h` : `${m}m`)).join(" → ");
-    resumoByokSubtitulo.textContent = `${modoTxt} · ${resumo.chaves_disponiveis || 0}/${resumo.chaves_no_escopo ?? resumo.chaves_ativas ?? 0} pronta(s) · ${resumo.chaves_em_molho || 0} de molho · Escada: ${degrausTxt}.`;
+    const degrausTxt = (resumo.degraus_molho_minutos || [5, 10, 120, 720]).map((m) => (m >= 60 ? `${Math.round(m / 60)}h` : `${m}m`)).join(" → ");
+    const llmDisp = resumo.resumo_llm?.chaves_disponiveis ?? resumo.chaves_disponiveis ?? 0;
+    const permQtd = resumo.chaves_quarentena_permanente || 0;
+    resumoByokSubtitulo.textContent = `${modoTxt} · STT ${resumo.chaves_disponiveis || 0}/${resumo.chaves_no_escopo ?? resumo.chaves_ativas ?? 0} · LLM ${llmDisp}/${resumo.chaves_no_escopo ?? resumo.chaves_ativas ?? 0}${permQtd > 0 ? ` · ${permQtd} quarentena perm.` : ""} · Escada: ${degrausTxt} → Permanente.`;
   }
 
   if (!formularioByokSujo) {
@@ -923,7 +1290,7 @@ function renderizarPainelByok(resumo) {
     if (byokModoRoteamento && focado !== byokModoRoteamento) byokModoRoteamento.value = resumo.modo_roteamento || "roteamento_byok";
     if (byokEstrategiaRoteamento && focado !== byokEstrategiaRoteamento) byokEstrategiaRoteamento.value = resumo.estrategia_roteamento || "prioridade";
     if (byokErrosMolho && focado !== byokErrosMolho) byokErrosMolho.value = resumo.erros_para_molho ?? 2;
-    if (byokDegrausMolho && focado !== byokDegrausMolho) byokDegrausMolho.value = (resumo.degraus_molho_minutos || [10, 30, 120, 1200]).join(", ");
+    if (byokDegrausMolho && focado !== byokDegrausMolho) byokDegrausMolho.value = (resumo.degraus_molho_minutos || [5, 10, 120, 720]).join(", ");
     if (byokDiasAlerta && focado !== byokDiasAlerta) byokDiasAlerta.value = resumo.dias_alerta_chave_falha ?? 1;
     if (byokAlertasDia && focado !== byokAlertasDia) byokAlertasDia.value = resumo.alertas_chave_por_dia ?? 2;
     if (byokMolho429) byokMolho429.checked = resumo.molho_imediato_em_429 !== false;
@@ -935,19 +1302,29 @@ function renderizarPainelByok(resumo) {
     return;
   }
 
+  const formatarSeloEscopo = (rotulo, infoEsc) => {
+    if (!infoEsc) return "";
+    if (infoEsc.quarentena_permanente || infoEsc.status === "quarentena_permanente") {
+      return `<span class="badge badge-error">${rotulo}: Quarentena Perm.</span>`;
+    }
+    if (infoEsc.em_molho || infoEsc.status === "molho") {
+      return `<span class="badge badge-warning">${rotulo}: Molho N${infoEsc.nivel_molho || 1}</span>`;
+    }
+    if (infoEsc.status === "desativada") {
+      return `<span class="badge badge-neutral">${rotulo}: Pausada</span>`;
+    }
+    return `<span class="badge badge-success">${rotulo}: Pronta</span>`;
+  };
+
   elementoListaChavesByok.innerHTML = chavesByokEmCache.map((c, idx) => {
     const idSeg = escaparHtml(c.id_chave);
-    const seloStatus = c.status === "pronta"
-      ? `<span class="badge badge-success">✓ Pronta</span>`
-      : c.status === "molho"
-        ? `<span class="badge badge-warning">⏳ De molho · N${c.nivel_molho || 1}</span>`
-        : c.status === "alerta_persistente"
-          ? `<span class="badge badge-error">⚠ Falha &gt;1d</span>`
-          : `<span class="badge badge-neutral">⏸ Pausada</span>`;
+    const infoStt = c.escopos?.stt || c;
+    const infoLlm = c.escopos?.llm || null;
     const seloOrigem = c.origem === "ambiente"
       ? `<span class="badge badge-neutral">CLI / Env</span>`
       : `<span class="badge badge-neutral">Cofre local</span>`;
-    const barraMolho = c.em_molho
+    const algumBloqueio = Boolean(c.em_molho || c.quarentena_permanente || infoLlm?.em_molho || infoLlm?.quarentena_permanente);
+    const barraMolho = c.em_molho && !c.quarentena_permanente
       ? `<progress class="progresso-molho" value="${Math.round((c.molho_progresso || 0) * 100)}" max="100" aria-label="Progresso de recuperação do molho de ${escaparHtml(c.apelido)}"></progress>`
       : "";
 
@@ -958,14 +1335,17 @@ function renderizarPainelByok(resumo) {
             <span class="chave-ordem">#${idx + 1}</span>
             <strong>${escaparHtml(c.apelido)}</strong>
             <span class="chave-mascara">${escaparHtml(c.chave_mascarada)}</span>
-            ${seloStatus}
+            <span class="pilulas-escopo-chave">
+              ${formatarSeloEscopo("STT", infoStt)}
+              ${infoLlm ? formatarSeloEscopo("LLM", infoLlm) : ""}
+            </span>
             ${seloOrigem}
           </div>
           <div class="chave-acoes">
             <button type="button" class="btn btn-ghost btn-sm" data-acao-chave="subir" data-id-chave="${idSeg}" ${idx === 0 ? "disabled" : ""} aria-label="Aumentar prioridade">↑</button>
             <button type="button" class="btn btn-ghost btn-sm" data-acao-chave="descer" data-id-chave="${idSeg}" ${idx === chavesByokEmCache.length - 1 ? "disabled" : ""} aria-label="Diminuir prioridade">↓</button>
             <button type="button" class="btn btn-outline btn-sm" data-acao-chave="testar" data-id-chave="${idSeg}">Testar</button>
-            ${c.em_molho ? `<button type="button" class="btn btn-outline btn-sm" data-acao-chave="liberar" data-id-chave="${idSeg}">Liberar</button>` : ""}
+            ${algumBloqueio ? `<button type="button" class="btn btn-outline btn-sm" data-acao-chave="liberar" data-id-chave="${idSeg}">Liberar</button>` : ""}
             <button type="button" class="btn btn-outline btn-sm" data-acao-chave="alternar" data-id-chave="${idSeg}" data-ativa="${c.ativa ? "true" : "false"}">${c.ativa ? "Pausar" : "Ativar"}</button>
             ${c.origem === "painel" ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-acao-chave="remover" data-id-chave="${idSeg}">Excluir</button>` : ""}
           </div>
@@ -973,7 +1353,7 @@ function renderizarPainelByok(resumo) {
         ${barraMolho}
         <div class="chave-rodape">
           <span>${escaparHtml(c.detalhe || "")}${c.ultimo_erro_motivo ? ` · Último erro: ${escaparHtml(c.ultimo_erro_motivo)}` : ""}</span>
-          <span>✓ ${c.total_sucessos || 0} · ✕ ${c.total_erros || 0} · 429: ${c.total_429 || 0}</span>
+          <span>STT ✓ ${infoStt.total_sucessos || 0} · ✕ ${infoStt.total_erros || 0}${infoLlm ? ` | LLM ✓ ${infoLlm.total_sucessos || 0} · 429: ${infoLlm.total_429 || 0}` : ""}</span>
         </div>
       </article>
     `;
@@ -1145,7 +1525,7 @@ async function salvarConfiguracoes(evento) {
     auto_start_login: Boolean(campoAutoinicio?.checked),
     chunk_backup_enabled: Boolean(campoBackupFatias?.checked),
     chunk_start_seconds: Math.max(5, parseInt(campoInicioFatias?.value || "60", 10) || 60),
-    chunk_seconds: Math.max(5, parseInt(campoDuracaoFatia?.value || "30", 10) || 30),
+    chunk_seconds: Math.max(5, Math.min(300, parseInt(campoDuracaoFatia?.value || "60", 10) || 60)),
     chunk_overlap_seconds: Math.max(0, parseFloat(campoSobreposicao?.value || "1") || 0),
     smart_pause_split_enabled: Boolean(campoCortePausa?.checked),
     smart_pause_search_window_seconds: Math.max(0, Math.min(12, parseFloat(campoJanelaPausa?.value ?? "6") || 0)),
@@ -1157,7 +1537,10 @@ async function salvarConfiguracoes(evento) {
     recovery_notification_format: campoFormatoRecuperacao?.value || "toast",
     recovery_bubble_mode: campoModoRecuperacao?.value || "sempre",
     recovery_bubble_click_action: campoAcaoCliqueRecuperacao?.value || "copiar",
-    recovery_bubble_seconds: Math.max(10, parseInt(campoBolhaSegundos?.value || "60", 10) || 60),
+    recovery_bubble_seconds: Math.max(5, parseInt(campoBolhaSegundos?.value || "30", 10) || 30),
+    recovery_bubble_long_seconds: Math.max(10, parseInt(campoBolhaLongaSegundos?.value || "60", 10) || 60),
+    recovery_long_threshold_seconds: Math.max(30, parseInt(campoLimiarLongaSegundos?.value || "300", 10) || 300),
+    anti_hallucination_enabled: Boolean(campoAntiAlucinacao?.checked),
     chunk_toasts_mode: campoModoToastsFatias?.value || "individual",
     max_visible_toasts: Math.max(1, Math.min(8, parseInt(campoMaxToastsVisiveis?.value || "5", 10) || 5)),
     toast_progress_color_theme: campoTemaProgressoToast?.value || "semaforo",
@@ -1207,10 +1590,18 @@ async function restaurarPadroes() {
     auto_start_login: true,
     chunk_backup_enabled: true,
     chunk_start_seconds: 60,
-    chunk_seconds: 30,
+    chunk_seconds: 60,
     chunk_overlap_seconds: 1.0,
     smart_pause_split_enabled: true,
     smart_pause_search_window_seconds: 6.0,
+    anti_hallucination_enabled: true,
+    phrase_continuity_mode: "decision_api",
+    decision_primary_model: "gemini-decision-2",
+    decision_secondary_model: "",
+    decision_api_url: "",
+    decision_multimodal_audio: false,
+    insertion_animation_style: "raio",
+    insertion_animation_intensity: "sutil",
     progressive_transcription_enabled: true,
     progressive_insertion_enabled: true,
     progressive_rewrite_enabled: true,
@@ -1225,14 +1616,16 @@ async function restaurarPadroes() {
     groq_routing_strategy: "prioridade",
     groq_errors_before_cooldown: 2,
     groq_immediate_cooldown_on_429: true,
-    groq_cooldown_steps_minutes: [10, 30, 120, 1200],
+    groq_cooldown_steps_minutes: [5, 10, 120, 720],
     groq_key_alert_after_days: 1,
     groq_key_alerts_per_day: 2,
     local_emergency_only: true,
     audio_retention_days: 0,
     provider_max_retries: 3,
     silence_auto_stop_seconds: 120,
-    recovery_bubble_seconds: 60,
+    recovery_bubble_seconds: 30,
+    recovery_bubble_long_seconds: 60,
+    recovery_long_threshold_seconds: 300,
     auto_restart_error_threshold: 3,
     hotkey: "Alt",
     language: "pt",
@@ -1249,6 +1642,7 @@ async function restaurarPadroes() {
     const dados = await resposta.json();
     formularioAjustesSujo = false;
     formularioByokSujo = false;
+    formularioDecisaoSujo = false;
     estadoPainel.configuracoes = { ...estadoPainel.configuracoes, ...dados };
     atualizarInterfaceStatus(estadoPainel.configuracoes);
     await carregarStatus(true);
@@ -1318,10 +1712,13 @@ function atualizarInterfaceStatus(dados) {
   sincronizarSeletoresVisuais(dados.overlay_style || "ondas_fluida", dados.toast_style || "escadinha_gaveta");
 
   if (rotuloResumoFatias) {
-    const seg = dados.chunk_seconds || 30;
+    const fatiamentoLigado = dados.chunk_backup_enabled !== false;
+    const seg = dados.chunk_seconds || 60;
     const ov = dados.chunk_overlap_seconds ?? 1;
     const tent = dados.provider_max_retries || 3;
-    rotuloResumoFatias.textContent = `Fatias de ${seg}s (±${ov}s overlap) · ${tent} tentativas por motor`;
+    rotuloResumoFatias.textContent = fatiamentoLigado
+      ? `Fatias de ${formatarDuracaoFatiaLegivel(seg)} (±${ov}s overlap) · ${tent} tentativas por motor`
+      : `Fatiamento desligado (áudio único) · ${tent} tentativas por motor`;
   }
 
   const motorEfetivo = dados.daemon_state?.provedor_ativo_efetivo || dados.active_provider || "groq";
@@ -1368,20 +1765,31 @@ function atualizarInterfaceStatus(dados) {
   atualizarCartaoEstatisticas(dados.stats || {});
 
   const focado = document.activeElement;
-  const transcAtiva = dados.progressive_transcription_enabled !== false;
-  const insercAtiva = dados.progressive_insertion_enabled !== false;
+  const fatiamentoAtivo = dados.chunk_backup_enabled !== false;
+  const transcAtiva = fatiamentoAtivo && dados.progressive_transcription_enabled !== false;
+  const insercAtiva = fatiamentoAtivo && dados.progressive_insertion_enabled !== false;
   if (alternadorStreamingRapido) {
-    alternadorStreamingRapido.checked = transcAtiva && insercAtiva;
-    alternadorStreamingRapido.indeterminate = transcAtiva && !insercAtiva;
+    alternadorStreamingRapido.checked = fatiamentoAtivo && transcAtiva && insercAtiva;
+    alternadorStreamingRapido.indeterminate = fatiamentoAtivo && transcAtiva && !insercAtiva;
     if (textoStatusStreaming) {
       textoStatusStreaming.textContent =
-        transcAtiva && insercAtiva
+        fatiamentoAtivo && transcAtiva && insercAtiva
           ? "Ativado (ao vivo)"
-          : transcAtiva
+          : fatiamentoAtivo && transcAtiva
             ? "Parcial (só transcrição)"
             : "Desativado";
-      textoStatusStreaming.classList.toggle("active", transcAtiva);
+      textoStatusStreaming.classList.toggle("active", fatiamentoAtivo && transcAtiva);
     }
+  }
+  if (focado !== sliderTamanhoFatia) {
+    sincronizarSliderTamanhoFatia(fatiamentoAtivo, dados.chunk_seconds ?? 60);
+  }
+  if (dados.insertion_animation_style && dados.insertion_animation_style !== estiloAnimacaoInsercaoAtivo) {
+    estiloAnimacaoInsercaoAtivo = dados.insertion_animation_style;
+    renderizarGaleriaAnimacoesInsercao();
+  }
+  if (seletorIntensidadeAnimacao && focado !== seletorIntensidadeAnimacao && dados.insertion_animation_intensity) {
+    seletorIntensidadeAnimacao.value = dados.insertion_animation_intensity;
   }
   if (rapidoFormatoRecuperacao && focado !== rapidoFormatoRecuperacao) rapidoFormatoRecuperacao.value = dados.recovery_notification_format || "toast";
   if (rapidoModoToastsFatias && focado !== rapidoModoToastsFatias) rapidoModoToastsFatias.value = dados.chunk_toasts_mode || "individual";
@@ -1408,12 +1816,15 @@ function atualizarInterfaceStatus(dados) {
     if (campoMetodoInsercao && focado !== campoMetodoInsercao) campoMetodoInsercao.value = dados.insertion_method || "clipboard_paste";
     if (campoModeloWhisperLocal && focado !== campoModeloWhisperLocal) campoModeloWhisperLocal.value = dados.local_whisper_model || "auto";
     if (campoInicioFatias && focado !== campoInicioFatias) campoInicioFatias.value = dados.chunk_start_seconds ?? 60;
-    if (campoDuracaoFatia && focado !== campoDuracaoFatia) campoDuracaoFatia.value = dados.chunk_seconds ?? 30;
+    if (campoDuracaoFatia && focado !== campoDuracaoFatia) campoDuracaoFatia.value = dados.chunk_seconds ?? 60;
     if (campoSobreposicao && focado !== campoSobreposicao) campoSobreposicao.value = dados.chunk_overlap_seconds ?? 1;
     if (campoJanelaPausa && focado !== campoJanelaPausa) campoJanelaPausa.value = dados.smart_pause_search_window_seconds ?? 6;
     if (campoMaxTentativas && focado !== campoMaxTentativas) campoMaxTentativas.value = dados.provider_max_retries ?? 3;
     if (campoParadaSilencio && focado !== campoParadaSilencio) campoParadaSilencio.value = dados.silence_auto_stop_seconds ?? 120;
-    if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 60;
+    if (campoBolhaSegundos && focado !== campoBolhaSegundos) campoBolhaSegundos.value = dados.recovery_bubble_seconds ?? 30;
+    if (campoBolhaLongaSegundos && focado !== campoBolhaLongaSegundos) campoBolhaLongaSegundos.value = dados.recovery_bubble_long_seconds ?? 60;
+    if (campoLimiarLongaSegundos && focado !== campoLimiarLongaSegundos) campoLimiarLongaSegundos.value = dados.recovery_long_threshold_seconds ?? 300;
+    if (campoAntiAlucinacao) campoAntiAlucinacao.checked = dados.anti_hallucination_enabled !== false;
     if (campoAutoReiniciar && focado !== campoAutoReiniciar) campoAutoReiniciar.value = dados.auto_restart_error_threshold ?? 3;
     if (campoFormatoRecuperacao && focado !== campoFormatoRecuperacao) campoFormatoRecuperacao.value = dados.recovery_notification_format || "toast";
     if (campoModoRecuperacao && focado !== campoModoRecuperacao) campoModoRecuperacao.value = dados.recovery_bubble_mode || "sempre";
@@ -1896,20 +2307,15 @@ function iniciarMotorOndasBrancas() {
   const miniPrevias = Array.from(document.querySelectorAll(".preview-onda-canvas"));
   const painelEstudio = document.getElementById("tab-studio");
   const consultaMovimentoReduzido = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-  let ultimoQuadroEstatico = 0;
+  let idQuadroAtivo = 0;
 
   const desenhar = (tempoMs) => {
+    idQuadroAtivo = 0;
     const movimentoReduzido = Boolean(consultaMovimentoReduzido?.matches);
     const abaOculta = Boolean(painelEstudio?.hidden || document.hidden);
     if (abaOculta) {
-      requestAnimationFrame(desenhar);
       return;
     }
-    if (movimentoReduzido && modoVisualCanvas === "idle" && (tempoMs - ultimoQuadroEstatico) < 800) {
-      requestAnimationFrame(desenhar);
-      return;
-    }
-    ultimoQuadroEstatico = tempoMs;
 
     const tempo = movimentoReduzido ? 0.5 : tempoMs * 0.001;
     const dpr = window.devicePixelRatio || 1;
@@ -1971,10 +2377,22 @@ function iniciarMotorOndasBrancas() {
       }
     });
 
-    requestAnimationFrame(desenhar);
+    // Com prefers-reduced-motion em repouso, desenha um único frame estático e pausa rAF (0% CPU)
+    if (movimentoReduzido && modoVisualCanvas === "idle" && !estadoPainel.gravandoNoNavegador) {
+      return;
+    }
+    idQuadroAtivo = requestAnimationFrame(desenhar);
   };
 
-  requestAnimationFrame(desenhar);
+  const agendarQuadro = () => {
+    if (!idQuadroAtivo && !document.hidden && !painelEstudio?.hidden) {
+      idQuadroAtivo = requestAnimationFrame(desenhar);
+    }
+  };
+  reativarMotorOndas = agendarQuadro;
+  document.addEventListener("visibilitychange", agendarQuadro);
+  consultaMovimentoReduzido?.addEventListener?.("change", agendarQuadro);
+  agendarQuadro();
 }
 
 // ============================================================================
@@ -2029,7 +2447,7 @@ function formatarHorarioLocal(iso) {
   try {
     return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch {
-    return String(iso);
+    return escaparHtml(String(iso));
   }
 }
 
@@ -2060,15 +2478,14 @@ function anunciarMensagemAcessivel(mensagem, altaPrioridade = false) {
       document.ariaNotify(mensagem, altaPrioridade ? { priority: "high" } : undefined);
       return;
     } catch {
-      // Fallback para região live abaixo
+      // Fallback para regiões live separadas abaixo
     }
   }
-  if (anunciadorAcessivel) {
-    anunciadorAcessivel.setAttribute("role", altaPrioridade ? "alert" : "status");
-    anunciadorAcessivel.setAttribute("aria-live", altaPrioridade ? "assertive" : "polite");
-    anunciadorAcessivel.textContent = "";
+  const alvo = altaPrioridade ? (anunciadorAlertaAcessivel || anunciadorAcessivel) : anunciadorAcessivel;
+  if (alvo) {
+    alvo.textContent = "";
     requestAnimationFrame(() => {
-      if (anunciadorAcessivel) anunciadorAcessivel.textContent = mensagem;
+      alvo.textContent = mensagem;
     });
   }
 }
@@ -2134,6 +2551,7 @@ function exibirNotificacao(mensagem, tipo = "info", duracaoMs = 3800) {
     requestAnimationFrame(() => elemento.classList.remove("entrando"));
   }
 
+  const focoAntesToast = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   let encerrado = false;
   let pausado = false;
   let decorrido = 0;
@@ -2144,9 +2562,12 @@ function exibirNotificacao(mensagem, tipo = "info", duracaoMs = 3800) {
     encerrado = true;
     const estavaFocado = elemento.contains(document.activeElement);
     elemento.classList.add("saindo");
-    const atrasoSaida = movimentoReduzido ? 0 : 240;
+    const animacoesAtivas = typeof elemento.getAnimations === "function" ? elemento.getAnimations() : [];
+    const atrasoSaida = (movimentoReduzido && animacoesAtivas.length === 0) ? 0 : 270;
     setTimeout(() => {
-      const proximo = elemento.nextElementSibling?.querySelector?.(".toast-fechar");
+      const proximo =
+        elemento.nextElementSibling?.querySelector?.(".toast-fechar")
+        || elemento.previousElementSibling?.querySelector?.(".toast-fechar");
       elemento.remove();
       if (conteinerNotificacoes.children.length === 0) {
         conteinerNotificacoes.classList.remove("popover-fallback");
@@ -2160,7 +2581,10 @@ function exibirNotificacao(mensagem, tipo = "info", duracaoMs = 3800) {
           }
         }
       }
-      if (devolverFoco && estavaFocado && proximo) proximo.focus();
+      if (devolverFoco && estavaFocado) {
+        if (proximo) proximo.focus();
+        else if (focoAntesToast && focoAntesToast.isConnected) focoAntesToast.focus();
+      }
     }, atrasoSaida);
   };
 

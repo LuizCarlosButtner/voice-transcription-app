@@ -29,12 +29,14 @@ from autostart import (
     instalar_autoinicio,
     obter_executavel_app,
 )
+from central_notificacoes import central_notificacoes
 from config import (
     DIRETORIO_BASE_APP,
     atualizar_configuracoes,
     obter_configuracoes,
     registrar_observador_configuracoes,
 )
+from daemon import calcular_duracao_recuperacao_segundos
 from floating_overlay import overlay_flutuante
 from history import gerenciador_historico
 from inserter import inseridor
@@ -73,9 +75,18 @@ MODOS_ACIONAMENTO = [
 ]
 
 MODOS_BOLHA_RECUPERACAO = [
-    ("sempre", "Sempre exibir após falar (60s)"),
+    ("sempre", "Sempre exibir após falar (30s / 60s ≥5min)"),
     ("somente_falha", "Somente se falhar foco/inserção"),
     ("desativada", "Desativada"),
+]
+
+TAMANHOS_FATIA_RAPIDOS = [
+    (30, "30 segundos"),
+    (60, "1 minuto (Padrão)"),
+    (120, "2 minutos"),
+    (180, "3 minutos"),
+    (300, "5 minutos"),
+    (0, "Desligado (Áudio único)"),
 ]
 
 ACOES_CLIQUE_BOLHA = [
@@ -156,9 +167,15 @@ class AplicativoBandejaVoz(rumps.App):
 
         configuracoes = obter_configuracoes()
 
-        # 1. Item informativo de status
+        # 1. Item informativo de status e sininho de alertas
         self.item_status = rumps.MenuItem("Status: Pronto (Ocioso)")
         self.menu.add(self.item_status)
+        nao_lidas_ini = central_notificacoes.contar_nao_lidas()
+        self.item_alertas_sino = rumps.MenuItem(
+            f"🔔 Alertas ({nao_lidas_ini})" if nao_lidas_ini > 0 else "🔔 Alertas (0)",
+            callback=self.ao_abrir_central_notificacoes,
+        )
+        self.menu.add(self.item_alertas_sino)
         self.menu.add(rumps.separator)
 
         # 2. Ação rápida de gravação manual e cópia imediata
@@ -273,6 +290,23 @@ class AplicativoBandejaVoz(rumps.App):
             1 if getattr(configuracoes, "corte_inteligente_pausa_ativo", True) else 0
         )
         self.menu_streaming_fatias.add(self.item_corte_inteligente_pausa)
+        self.menu_streaming_fatias.add(rumps.separator)
+
+        self._itens_tamanho_fatia: dict[int, rumps.MenuItem] = {}
+        fatia_ativa_seg = (
+            int(getattr(configuracoes, "duracao_fatia_segundos", 60) or 60)
+            if bool(getattr(configuracoes, "backup_fatias_ativo", True))
+            else 0
+        )
+        for seg_opcao, rotulo_seg in TAMANHOS_FATIA_RAPIDOS:
+            item_seg = rumps.MenuItem(
+                f"Fatia: {rotulo_seg}",
+                callback=self._criar_retorno_tamanho_fatia(seg_opcao),
+            )
+            item_seg.state = 1 if seg_opcao == fatia_ativa_seg else 0
+            self._itens_tamanho_fatia[seg_opcao] = item_seg
+            self.menu_streaming_fatias.add(item_seg)
+
         self.menu.add(self.menu_streaming_fatias)
 
         # 6. Submenu de Recuperação de Áudios Pendentes e Notificação Pós-Fala
@@ -280,8 +314,11 @@ class AplicativoBandejaVoz(rumps.App):
         self.menu.add(self.menu_recuperacao)
         self._atualizar_menu_recuperacao()
 
-        duracao_rec_menu = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 60) or 60)
-        self.menu_bolha_recuperacao = rumps.MenuItem(f"🫧 Recuperação Pós-Fala ({duracao_rec_menu}s)")
+        duracao_rec_menu = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 30) or 30)
+        duracao_rec_longa = int(getattr(configuracoes, "duracao_bolha_recuperacao_longa_segundos", 60) or 60)
+        self.menu_bolha_recuperacao = rumps.MenuItem(
+            f"🫧 Recuperação Pós-Fala ({duracao_rec_menu}s / {duracao_rec_longa}s)"
+        )
         self._itens_formato_recuperacao: dict[str, rumps.MenuItem] = {}
         self._itens_modo_bolha: dict[str, rumps.MenuItem] = {}
         self._itens_acao_bolha: dict[str, rumps.MenuItem] = {}
@@ -504,6 +541,9 @@ class AplicativoBandejaVoz(rumps.App):
         registrar_observador_configuracoes(
             lambda _cfg: self.sincronizar_menu_com_configuracoes()
         )
+        central_notificacoes.registrar_observador(
+            lambda: _despachar_para_thread_principal(self._atualizar_contador_alertas_menu)
+        )
         self._registrar_observador_despertar()
         overlay_flutuante.iniciar()
         self._thread_animacao = threading.Thread(
@@ -538,9 +578,18 @@ class AplicativoBandejaVoz(rumps.App):
                 self.item_corte_inteligente_pausa.state = (
                     1 if getattr(cfg, "corte_inteligente_pausa_ativo", True) else 0
                 )
+                fatia_seg_atual = (
+                    int(getattr(cfg, "duracao_fatia_segundos", 60) or 60)
+                    if bool(getattr(cfg, "backup_fatias_ativo", True))
+                    else 0
+                )
+                for seg_opt, item_opt in getattr(self, "_itens_tamanho_fatia", {}).items():
+                    item_opt.state = 1 if seg_opt == fatia_seg_atual else 0
+                self._atualizar_contador_alertas_menu()
 
-                dur_rec = int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 60) or 60)
-                self.menu_bolha_recuperacao.title = f"🫧 Recuperação Pós-Fala ({dur_rec}s)"
+                dur_rec = int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 30) or 30)
+                dur_rec_longa = int(getattr(cfg, "duracao_bolha_recuperacao_longa_segundos", 60) or 60)
+                self.menu_bolha_recuperacao.title = f"🫧 Recuperação Pós-Fala ({dur_rec}s / {dur_rec_longa}s)"
                 fmt_rec = getattr(cfg, "formato_notificacao_recuperacao", "toast") or "toast"
                 for codigo, item in self._itens_formato_recuperacao.items():
                     item.state = 1 if codigo == fmt_rec else 0
@@ -604,19 +653,51 @@ class AplicativoBandejaVoz(rumps.App):
 
         return _ao_selecionar
 
+    def _atualizar_contador_alertas_menu(self) -> None:
+        """Atualiza o contador do item 🔔 Alertas (N) na barra de menus."""
+        try:
+            nao_lidas = central_notificacoes.contar_nao_lidas()
+            self.item_alertas_sino.title = f"🔔 Alertas ({nao_lidas})"
+        except Exception:
+            pass
+
+    def ao_abrir_central_notificacoes(self, _remetente) -> None:
+        configuracoes = obter_configuracoes()
+        webbrowser.open(f"http://127.0.0.1:{configuracoes.porta}/#notificacoes")
+
+    def _criar_retorno_tamanho_fatia(self, segundos_opcao: int):
+        """Atalho rápido na barra de menus para alterar tamanho da fatia (30s–5min ou Desligado)."""
+        def _ao_selecionar(_remetente) -> None:
+            atualizar_configuracoes({"chunk_seconds": segundos_opcao})
+            for seg_opt, item_opt in self._itens_tamanho_fatia.items():
+                item_opt.state = 1 if seg_opt == segundos_opcao else 0
+            texto = "Desligado (áudio único)" if segundos_opcao == 0 else f"Fatias de {segundos_opcao}s"
+            overlay_flutuante.exibir_toast(
+                "Tamanho de fatia atualizado",
+                texto,
+                tipo="info",
+                duracao_segundos=2.4,
+                chave_grupo="streaming_cfg",
+            )
+
+        return _ao_selecionar
+
     def _atualizar_resumo_chaves_menu(self) -> None:
         """Atualiza o item informativo de chaves Groq no submenu da barra de menus."""
         try:
-            resumo = roteador_chaves_groq.obter_resumo()
+            resumo = roteador_chaves_groq.obter_resumo(escopo="stt")
             prontas = resumo.get("chaves_disponiveis", 0)
             ativas = resumo.get("chaves_ativas", 0)
             molho = resumo.get("chaves_em_molho", 0)
+            perm = resumo.get("chaves_quarentena_permanente", 0)
             if ativas == 0:
                 texto = "Status: nenhuma chave Groq ativa"
+            elif perm > 0:
+                texto = f"STT: {prontas}/{ativas} prontas · {perm} quarentena perm."
             elif molho > 0:
-                texto = f"Pool: {prontas}/{ativas} prontas · {molho} de molho"
+                texto = f"STT: {prontas}/{ativas} prontas · {molho} de molho"
             else:
-                texto = f"Pool: {prontas}/{ativas} chave(s) pronta(s)"
+                texto = f"STT: {prontas}/{ativas} chave(s) pronta(s)"
             self.item_resumo_chaves_groq.title = texto
         except Exception:
             pass
@@ -865,7 +946,14 @@ class AplicativoBandejaVoz(rumps.App):
         if modo_rec == "somente_falha" and inserido_confirmado:
             return
 
-        duracao = max(1.0, float(configuracoes.duracao_bolha_recuperacao_segundos or 60))
+        duracao_audio_ms = (
+            self.servico_ref.obter_ultima_duracao_audio_ms()
+            if self.servico_ref is not None and hasattr(self.servico_ref, "obter_ultima_duracao_audio_ms")
+            else 0
+        )
+        duracao = float(
+            calcular_duracao_recuperacao_segundos(duracao_audio_ms, configuracoes)
+        )
 
         if formato_rec in ("toast", "ambos") and bool(getattr(configuracoes, "exibir_toasts_nativos", True)):
             rotulo_acao = (
@@ -978,9 +1066,9 @@ class AplicativoBandejaVoz(rumps.App):
         try:
             import objc
 
-            class ObservadorWakeMac(AppKit.NSObject):
+            class ObservadorDespertarMac(AppKit.NSObject):
                 def init(self_obs):
-                    self_obs = objc.super(ObservadorWakeMac, self_obs).init()
+                    self_obs = objc.super(ObservadorDespertarMac, self_obs).init()
                     if self_obs is None:
                         return None
                     self_obs._servico = None
@@ -992,7 +1080,7 @@ class AplicativoBandejaVoz(rumps.App):
                     ):
                         self_obs._servico.tratar_despertar_sistema()
 
-            obs = ObservadorWakeMac.alloc().init()
+            obs = ObservadorDespertarMac.alloc().init()
             obs._servico = self.servico_ref
             centro = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
             if hasattr(AppKit, "NSWorkspaceDidWakeNotification"):
@@ -1083,8 +1171,25 @@ class AplicativoBandejaVoz(rumps.App):
                 return
 
             def _executar_recuperacao() -> None:
+                async def _rodar_e_fechar() -> None:
+                    try:
+                        await self.servico_ref.recuperar_e_inserir(id_registro)
+                    finally:
+                        try:
+                            from rewriter import reescritor
+                            from transcriber import transcritor
+
+                            if transcritor.provedor_groq is not None and hasattr(
+                                transcritor.provedor_groq, "fechar_cliente_loop_atual"
+                            ):
+                                await transcritor.provedor_groq.fechar_cliente_loop_atual()
+                            if hasattr(reescritor, "fechar_cliente_loop_atual"):
+                                await reescritor.fechar_cliente_loop_atual()
+                        except Exception:
+                            pass
+
                 try:
-                    asyncio.run(self.servico_ref.recuperar_e_inserir(id_registro))
+                    asyncio.run(_rodar_e_fechar())
                 finally:
                     _despachar_para_thread_principal(self._atualizar_menu_recuperacao)
 
@@ -1161,8 +1266,8 @@ class AplicativoBandejaVoz(rumps.App):
         janela = rumps.Window(
             message=(
                 "Digite o tempo inicial de fala contínua (em segundos) antes de "
-                "iniciar o fatiamento preventivo em OGG de 30s:\n\n"
-                f"Atual: {configuracoes.inicio_fatias_segundos}s (Padrão: 30s)"
+                "iniciar o fatiamento preventivo em OGG:\n\n"
+                f"Atual: {configuracoes.inicio_fatias_segundos}s (Padrão: 60s)"
             ),
             title="Limiar de Início das Fatias",
             default_text=str(configuracoes.inicio_fatias_segundos),
@@ -1388,6 +1493,7 @@ class AplicativoBandejaVoz(rumps.App):
             if status in ("idle", "error", "no_focus"):
                 self._atualizar_menu_recuperacao()
                 self._atualizar_resumo_chaves_menu()
+                self._atualizar_contador_alertas_menu()
 
         _despachar_para_thread_principal(_atualizar_itens_na_thread_principal)
 

@@ -87,18 +87,21 @@ def test_escada_molho_10m_30m_2h_20h_persistencia_e_reset_sucesso(
     assert r5["nivel_molho"] == 4
     assert r5["molho_minutos"] == 1200
 
-    # Passadas 20 horas -> novo erro mantém teto de 20 horas (nunca excede)
+    # Passadas 20 horas -> novo erro após cumprir o teto aciona quarentena permanente
     relogio.avancar_horas(20.05)
     r6 = roteador.registrar_erro(id_principal, "HTTP 429 cota", codigo_http=429, cota_esgotada=True)
     assert r6["nivel_molho"] == 4
     assert r6["molho_minutos"] == 1200
+    assert r6["quarentena_permanente"] is True
+    assert roteador.possui_chave_disponivel() is False
 
-    # Sucesso zera completamente o nível de molho e contador de erros
+    # Sucesso (ex.: reativação após teste manual OK) zera nível de molho e quarentena permanente
     relogio.avancar_horas(20.05)
     roteador.registrar_sucesso(id_principal)
     info = roteador.listar_chaves_mascaradas()[0]
     assert info["nivel_molho"] == 0
     assert info["em_molho"] is False
+    assert info["quarentena_permanente"] is False
     assert info["total_sucessos"] == 1
     assert info["falha_persistente"] is False
 
@@ -127,8 +130,9 @@ def test_alerta_falha_persistente_apos_um_dia_limitado_duas_vezes_por_dia(
     relogio.avancar_horas(20)
     assert roteador.verificar_alertas_chaves_persistentes() == []
 
-    # Após 25 horas (> 1 dia) -> 1º alerta do dia
+    # Após 25 horas (> 1 dia) com erro recorrente contínuo -> 1º alerta do dia
     relogio.avancar_horas(5)
+    roteador.registrar_erro(id_chave, "HTTP 429 persistente", codigo_http=429, cota_esgotada=True)
     alertas_1 = roteador.verificar_alertas_chaves_persistentes()
     assert len(alertas_1) == 1
     assert alertas_1[0]["alerta_numero_hoje"] == 1
@@ -148,8 +152,9 @@ def test_alerta_falha_persistente_apos_um_dia_limitado_duas_vezes_por_dia(
     relogio.avancar_horas(5)
     assert roteador.verificar_alertas_chaves_persistentes() == []
 
-    # No dia seguinte -> contador reseta e dispara novamente
+    # No dia seguinte com erro contínuo -> contador reseta e dispara novamente
     relogio.avancar_dias(1)
+    roteador.registrar_erro(id_chave, "HTTP 429 persistente", codigo_http=429, cota_esgotada=True)
     alertas_dia_seguinte = roteador.verificar_alertas_chaves_persistentes()
     assert len(alertas_dia_seguinte) == 1
     assert alertas_dia_seguinte[0]["alerta_numero_hoje"] == 1

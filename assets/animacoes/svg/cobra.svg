@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="snakeG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ade80"/><stop offset="100%" stop-color="#15803d"/>
+    </linearGradient>
+  </defs>
+  <path d="M22 96 C22 72 52 72 56 88 C60 104 96 106 102 84 C108 62 76 58 68 42" fill="none" stroke="url(#snakeG)" stroke-width="18" stroke-linecap="round"/>
+  <path d="M22 96 C22 72 52 72 56 88 C60 104 96 106 102 84 C108 62 76 58 68 42" fill="none" stroke="#bbf7d0" stroke-width="4" stroke-dasharray="6 10" stroke-linecap="round"/>
+  <ellipse cx="64" cy="36" rx="22" ry="16" fill="url(#snakeG)" stroke="#14532d" stroke-width="3"/>
+  <circle cx="56" cy="32" r="4.5" fill="#facc15" stroke="#713f12" stroke-width="1.5"/><circle cx="56" cy="32" r="2" fill="#0f172a"/>
+  <circle cx="72" cy="32" r="4.5" fill="#facc15" stroke="#713f12" stroke-width="1.5"/><circle cx="72" cy="32" r="2" fill="#0f172a"/>
+  <path d="M42 38 L24 38 M24 38 L16 32 M24 38 L16 44" fill="none" stroke="#f43f5e" stroke-width="3" stroke-linecap="round"/>
+</svg>

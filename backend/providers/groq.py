@@ -1,7 +1,9 @@
 """Provedor de transcrição em nuvem utilizando Whisper via API Groq com roteamento BYOK."""
 
 import asyncio
+import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,7 +18,8 @@ URL_TRANSCRICAO_GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
 TEMPO_LIMITE_GROQ_STT_SEGUNDOS = 60.0
 ESPERAS_RETENTATIVA_STT = (0.8, 1.5)
 MODELO_CONTINGENCIA_GROQ_STT = "whisper-large-v3"
-COOLDOWN_PADRAO_COTA_SEGUNDOS = 600.0
+COOLDOWN_PADRAO_COTA_SEGUNDOS = 300.0
+_CLASSE_CLIENTE_HTTPX_REAL = httpx.AsyncClient
 
 MAPA_MIME_POR_EXTENSAO: dict[str, str] = {
     ".ogg": "audio/ogg",
@@ -29,6 +32,59 @@ MAPA_MIME_POR_EXTENSAO: dict[str, str] = {
 }
 
 
+LIMIAR_NO_SPEECH_PROB_DESCARTE = 0.75
+LIMIAR_NO_SPEECH_PROB_COM_LOGPROB = 0.55
+LIMIAR_AVG_LOGPROB_DESCARTE = -0.95
+LIMIAR_COMPRESSION_RATIO_DESCARTE = 2.6
+
+
+def extrair_texto_e_telemetria_verbose(
+    resultado: dict[str, Any], aplicar_filtro_no_speech: bool = True
+) -> tuple[str, float, int]:
+    """
+    Extrai texto filtrado de `verbose_json` da API Groq (Camada 2 anti-alucinação),
+    descartando segmentos com `no_speech_prob` alta ou compressão anômala.
+    Mantém compatibilidade total com respostas simples `{"text": "..."}`.
+    """
+    segmentos = resultado.get("segments")
+    if not isinstance(segmentos, list) or not segmentos:
+        return (str(resultado.get("text") or "").strip(), 0.0, 0)
+
+    textos_validos: list[str] = []
+    probs_validas: list[float] = []
+    probs_descartadas: list[float] = []
+    descartados = 0
+
+    for seg in segmentos:
+        if not isinstance(seg, dict):
+            continue
+        trecho = str(seg.get("text") or "").strip()
+        if not trecho:
+            continue
+        prob_silencio = float(seg.get("no_speech_prob") or 0.0)
+        logprob_medio = float(seg.get("avg_logprob") or 0.0)
+        taxa_compressao = float(seg.get("compression_ratio") or 1.0)
+
+        if aplicar_filtro_no_speech and (
+            prob_silencio >= LIMIAR_NO_SPEECH_PROB_DESCARTE
+            or (
+                prob_silencio >= LIMIAR_NO_SPEECH_PROB_COM_LOGPROB
+                and logprob_medio < LIMIAR_AVG_LOGPROB_DESCARTE
+            )
+            or taxa_compressao > LIMIAR_COMPRESSION_RATIO_DESCARTE
+        ):
+            probs_descartadas.append(prob_silencio)
+            descartados += 1
+            continue
+        probs_validas.append(prob_silencio)
+        textos_validos.append(trecho)
+
+    lista_media = probs_validas if probs_validas else probs_descartadas
+    prob_media = (
+        sum(lista_media) / float(len(lista_media)) if lista_media else 0.0
+    )
+    texto_final = " ".join(textos_validos).strip()
+    return texto_final, round(prob_media, 4), descartados
 def detectar_tipo_mime_audio(caminho_audio: Path) -> str:
     """Detecta o MIME real do arquivo de áudio pela extensão, com contingência para audio/ogg."""
     extensao = Path(caminho_audio).suffix.lower()
@@ -45,6 +101,10 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
     ) -> None:
         self._chave_explicita = chave_api
         self._roteador_explicito = roteador_chaves
+        self._trava_clientes = threading.Lock()
+        self._clientes_por_loop: weakref.WeakKeyDictionary[Any, httpx.AsyncClient] = (
+            weakref.WeakKeyDictionary()
+        )
 
     @property
     def nome(self) -> str:
@@ -53,10 +113,48 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
     def _obter_roteador(self):
         return self._roteador_explicito or roteador_chaves_groq
 
+    def _obter_cliente_http_persistente(self) -> Optional[httpx.AsyncClient]:
+        """Mantém 1 pool keep-alive isolado por event loop com proteção de trava; None se httpx simulado."""
+        if httpx.AsyncClient is not _CLASSE_CLIENTE_HTTPX_REAL:
+            return None
+        try:
+            loop_atual = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        with self._trava_clientes:
+            existente = self._clientes_por_loop.get(loop_atual)
+            if existente is not None and not existente.is_closed:
+                return existente
+            limites = httpx.Limits(
+                max_keepalive_connections=8,
+                max_connections=16,
+                keepalive_expiry=60.0,
+            )
+            novo = httpx.AsyncClient(
+                timeout=TEMPO_LIMITE_GROQ_STT_SEGUNDOS,
+                limits=limites,
+            )
+            self._clientes_por_loop[loop_atual] = novo
+            return novo
+
+    async def fechar_cliente_loop_atual(self) -> None:
+        """Fecha o pool HTTP persistente vinculado ao event loop atual sem vazar sockets."""
+        try:
+            loop_atual = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        with self._trava_clientes:
+            cliente = self._clientes_por_loop.pop(loop_atual, None)
+        if cliente is not None and not cliente.is_closed:
+            try:
+                await cliente.aclose()
+            except Exception:
+                pass
+
     def _resolver_candidatas(self) -> tuple[list[ChaveGroqCandidata], bool, int]:
         """
-        Retorna `(candidatas_disponiveis, possui_alguma_cadastrada, menor_molho_seg)`.
-        Mantém compatibilidade total quando uma chave explícita é injetada em testes.
+        Retorna `(candidatas_disponiveis, possui_alguma_cadastrada, menor_molho_seg)`
+        exclusivamente no escopo `stt`.
         """
         if self._chave_explicita:
             return (
@@ -75,9 +173,9 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
             )
 
         roteador = self._obter_roteador()
-        candidatas = roteador.obter_chaves_candidatas()
+        candidatas = roteador.obter_chaves_candidatas(escopo="stt")
         possui_cadastrada = roteador.possui_chave_cadastrada()
-        menor_molho = roteador.obter_menor_espera_molho_segundos()
+        menor_molho = roteador.obter_menor_espera_molho_segundos(escopo="stt")
         return candidatas, possui_cadastrada, menor_molho
 
     async def _transcrever_com_chave(
@@ -96,43 +194,68 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
         indice_modelo = 0
         codigo_http_ultimo = 0
 
-        for tentativa in range(limite_tentativas_chave):
+        configuracoes_req = obter_configuracoes()
+        usar_verbose = bool(
+            getattr(configuracoes_req, "filtro_silencio_alucinacao_ativo", True)
+        )
+        formato_resposta = "verbose_json" if usar_verbose else "json"
+
+        tentativa = 0
+        quedas_protocolo = 0
+        max_quedas_protocolo = 3
+
+        while tentativa < limite_tentativas_chave:
             modelo_atual = modelos_candidatos[min(indice_modelo, len(modelos_candidatos) - 1)]
             try:
-                async with httpx.AsyncClient(timeout=TEMPO_LIMITE_GROQ_STT_SEGUNDOS) as cliente:
-                    with open(caminho, "rb") as arquivo_binario:
-                        arquivos_envio = {
-                            "file": (caminho.name, arquivo_binario, tipo_mime),
-                        }
-                        dados_formulario = {
-                            "model": modelo_atual,
-                            "language": idioma,
-                            "response_format": "json",
-                        }
-                        if contexto_anterior and contexto_anterior.strip():
-                            dados_formulario["prompt"] = contexto_anterior.strip()[-200:]
-                        cabecalhos = {
-                            "Authorization": f"Bearer {candidata.chave_api}",
-                        }
-                        resposta = await cliente.post(
+                cliente_persistente = self._obter_cliente_http_persistente()
+                with open(caminho, "rb") as arquivo_binario:
+                    arquivos_envio = {
+                        "file": (caminho.name, arquivo_binario, tipo_mime),
+                    }
+                    dados_formulario = {
+                        "model": modelo_atual,
+                        "language": idioma,
+                        "response_format": formato_resposta,
+                    }
+                    if contexto_anterior and contexto_anterior.strip():
+                        dados_formulario["prompt"] = contexto_anterior.strip()[-200:]
+                    cabecalhos = {
+                        "Authorization": f"Bearer {candidata.chave_api}",
+                    }
+                    if cliente_persistente is not None:
+                        resposta = await cliente_persistente.post(
                             URL_TRANSCRICAO_GROQ,
                             headers=cabecalhos,
                             files=arquivos_envio,
                             data=dados_formulario,
+                            timeout=TEMPO_LIMITE_GROQ_STT_SEGUNDOS,
                         )
+                    else:
+                        async with httpx.AsyncClient(timeout=TEMPO_LIMITE_GROQ_STT_SEGUNDOS) as cliente:
+                            resposta = await cliente.post(
+                                URL_TRANSCRICAO_GROQ,
+                                headers=cabecalhos,
+                                files=arquivos_envio,
+                                data=dados_formulario,
+                            )
 
                 tempo_ms = int((time.time() - inicio_chave) * 1000)
                 codigo_http_ultimo = int(resposta.status_code)
 
                 if resposta.status_code == 200:
                     resultado = resposta.json()
-                    texto = (resultado.get("text") or "").strip()
+                    texto, prob_silencio_media, descartados = extrair_texto_e_telemetria_verbose(
+                        resultado,
+                        aplicar_filtro_no_speech=usar_verbose,
+                    )
                     return {
                         "ok": True,
                         "text": texto,
                         "provider": self.nome,
                         "chave_id": candidata.id_chave,
                         "chave_apelido": candidata.apelido,
+                        "no_speech_prob_media": prob_silencio_media,
+                        "segmentos_descartados": descartados,
                         "took_ms": tempo_ms,
                         "error": None,
                     }
@@ -146,9 +269,40 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                         "chave_invalida": True,
                         "error": f"Chave '{candidata.apelido}' inválida ou expirada (HTTP 401)",
                     }
-                if resposta.status_code in (400, 404) and indice_modelo + 1 < len(modelos_candidatos):
-                    indice_modelo += 1
+                if (
+                    resposta.status_code in (400, 422)
+                    and formato_resposta == "verbose_json"
+                    and quedas_protocolo < max_quedas_protocolo
+                ):
+                    ultimo_erro = redigir_segredos(
+                        f"Fallback verbose_json -> json em '{candidata.apelido}' (HTTP {resposta.status_code})"
+                    )
+                    formato_resposta = "json"
+                    quedas_protocolo += 1
                     continue
+                if (
+                    resposta.status_code in (400, 404)
+                    and indice_modelo + 1 < len(modelos_candidatos)
+                    and quedas_protocolo < max_quedas_protocolo
+                ):
+                    ultimo_erro = redigir_segredos(
+                        f"Fallback modelo {modelo_atual} em '{candidata.apelido}' (HTTP {resposta.status_code})"
+                    )
+                    indice_modelo += 1
+                    quedas_protocolo += 1
+                    continue
+                if resposta.status_code == 403:
+                    return {
+                        "ok": False,
+                        "text": "",
+                        "provider": self.nome,
+                        "took_ms": tempo_ms,
+                        "codigo_http": 403,
+                        "cota_esgotada": False,
+                        "molho_imediato": True,
+                        "cooldown_segundos": COOLDOWN_PADRAO_COTA_SEGUNDOS,
+                        "error": f"Acesso bloqueado ou cota restrita em '{candidata.apelido}' (HTTP 403)",
+                    }
                 if resposta.status_code == 429:
                     ultimo_erro = f"Limite de cota atingido em '{candidata.apelido}' (HTTP 429)"
                     retry_after_bruto = (
@@ -163,6 +317,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
 
                     if retry_after > 0.0 and retry_after <= 2.0 and tentativa + 1 < limite_tentativas_chave:
                         await asyncio.sleep(retry_after)
+                        tentativa += 1
                         continue
 
                     return {
@@ -172,8 +327,21 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                         "took_ms": tempo_ms,
                         "codigo_http": 429,
                         "cota_esgotada": True,
+                        "molho_imediato": True,
                         "cooldown_segundos": max(COOLDOWN_PADRAO_COTA_SEGUNDOS, retry_after),
                         "error": ultimo_erro,
+                    }
+                if resposta.status_code == 503:
+                    return {
+                        "ok": False,
+                        "text": "",
+                        "provider": self.nome,
+                        "took_ms": tempo_ms,
+                        "codigo_http": 503,
+                        "cota_esgotada": False,
+                        "molho_imediato": True,
+                        "cooldown_segundos": COOLDOWN_PADRAO_COTA_SEGUNDOS,
+                        "error": f"Serviço Groq temporariamente sobrecarregado em '{candidata.apelido}' (HTTP 503)",
                     }
                 if resposta.status_code >= 500:
                     ultimo_erro = redigir_segredos(
@@ -185,6 +353,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                             min(tentativa, len(ESPERAS_RETENTATIVA_STT) - 1)
                         ]
                         await asyncio.sleep(espera)
+                        tentativa += 1
                         continue
                     return {
                         "ok": False,
@@ -217,6 +386,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                         min(tentativa, len(ESPERAS_RETENTATIVA_STT) - 1)
                     ]
                     await asyncio.sleep(espera)
+                    tentativa += 1
                     continue
                 return {
                     "ok": False,
@@ -322,7 +492,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
 
             if res.get("ok"):
                 if not self._chave_explicita:
-                    roteador.registrar_sucesso(candidata.id_chave)
+                    roteador.registrar_sucesso(candidata.id_chave, escopo="stt")
                 res["took_ms"] = int((time.time() - inicio) * 1000)
                 registrar_evento(
                     "groq_stt",
@@ -337,9 +507,11 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
 
             motivo = str(res.get("error") or "Falha na API Groq")
             erros_chaves.append(motivo)
-            cota_esta = bool(res.get("cota_esgotada"))
+            codigo_esta = int(res.get("codigo_http") or 0)
+            cota_esta = bool(res.get("cota_esgotada")) or codigo_esta == 429
+            molho_imediato_esta = bool(res.get("molho_imediato")) or codigo_esta in (429, 403, 503)
             invalida_esta = bool(res.get("chave_invalida"))
-            if cota_esta:
+            if cota_esta or molho_imediato_esta:
                 houve_cota = True
             if not invalida_esta:
                 todas_invalidas = False
@@ -350,7 +522,7 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                 "Falha na chave Groq STT — tentando próxima disponível",
                 nivel="WARNING",
                 chave=candidata.apelido,
-                codigo_http=int(res.get("codigo_http") or 0),
+                codigo_http=codigo_esta,
                 cota=cota_esta,
                 motivo=redigir_segredos(motivo)[:140],
             )
@@ -358,19 +530,20 @@ class ProvedorGroqSTT(ProvedorBaseSTT):
                 roteador.registrar_erro(
                     candidata.id_chave,
                     motivo=motivo,
-                    codigo_http=int(res.get("codigo_http") or 0),
-                    cota_esgotada=cota_esta,
+                    codigo_http=codigo_esta,
+                    cota_esgotada=(codigo_esta == 429),
                     chave_invalida=invalida_esta,
+                    escopo="stt",
                 )
 
         tempo_total_ms = int((time.time() - inicio) * 1000)
         menor_espera_pos = (
-            roteador.obter_menor_espera_molho_segundos()
+            roteador.obter_menor_espera_molho_segundos(escopo="stt")
             if not self._chave_explicita
             else int(COOLDOWN_PADRAO_COTA_SEGUNDOS)
         )
         ainda_tem_livre = (
-            roteador.possui_chave_disponivel() if not self._chave_explicita else False
+            roteador.possui_chave_disponivel(escopo="stt") if not self._chave_explicita else False
         )
 
         retorno_falha: dict[str, Any] = {

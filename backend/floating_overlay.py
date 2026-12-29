@@ -54,6 +54,8 @@ TAMANHO_BOLHA_RECUPERACAO = 52.0
 DURACAO_PADRAO_BOLHA_SEGUNDOS = 60.0
 DURACAO_ESTOURAR_BOLHA_SEGUNDOS = 0.28
 LARGURA_TOAST = 348.0
+MARGEM_RECUO_ESQUERDA_TOAST = 20.0
+LARGURA_PAINEL_TOAST = LARGURA_TOAST + MARGEM_RECUO_ESQUERDA_TOAST
 ALTURA_TOAST = 62.0
 ALTURA_TOAST_COMPACTO = 46.0
 ESPACAMENTO_TOAST = 8.0
@@ -61,10 +63,64 @@ MAX_TOASTS_VISIVEIS = 5
 MAX_TOASTS_CAPACIDADE_MAXIMA = 8
 ALTURA_PILHA_TOASTS = (MAX_TOASTS_VISIVEIS * (ALTURA_TOAST + ESPACAMENTO_TOAST)) + 10.0
 DURACAO_PADRAO_TOAST_SEGUNDOS = 2.8
+DURACAO_SAIDA_TOAST_SEGUNDOS = 0.26
+DURACAO_RECUO_SAIDA_TOAST_SEGUNDOS = 0.06
+AMPLITUDE_RECUO_ESQUERDA_PX = 14.0
 TIMEOUT_SEGURANCA_TOAST_PERSISTENTE_SEGUNDOS = 95.0
 PROPORCAO_ALTURA_BASE_TELA = 0.055
 DURACAO_DISSOLUCAO_SEGUNDOS = 0.35
-INTERVALO_QUADRO_SEGUNDOS = 1.0 / 50.0
+INTERVALO_QUADRO_SEGUNDOS = 1.0 / 30.0
+INTERVALO_QUADRO_TRANSICAO_SEGUNDOS = 1.0 / 60.0
+
+
+def preferencia_reduzir_movimento_ativa() -> bool:
+    """Consulta a preferência nativa de Acessibilidade 'Reduzir movimento' do macOS."""
+    try:
+        ws = NSWorkspace.sharedWorkspace()
+        if ws is not None and hasattr(ws, "accessibilityDisplayShouldReduceMotion"):
+            return bool(ws.accessibilityDisplayShouldReduceMotion())
+    except Exception:
+        pass
+    return False
+
+
+def calcular_deslocamento_saida_toast(
+    tempo_decorrido_s: float,
+    x_inicial: float = 0.0,
+    distancia_saida: float = LARGURA_TOAST + 42.0,
+    duracao_total: float = DURACAO_SAIDA_TOAST_SEGUNDOS,
+    reduzir_movimento: bool = False,
+) -> tuple[float, float]:
+    """
+    Calcula `(deslocamento_x, opacidade)` da curva de saída por tempo real (~260ms a 60fps):
+    - 0–60ms: recuo rápido de antecipação (-14px para a esquerda) com opacidade plena;
+    - 60–260ms: disparo acelerado para a direita entrando na gaveta com fade suave.
+    Se `reduzir_movimento=True`, mantém a posição e faz apenas dissolução suave de opacidade.
+    """
+    t = max(0.0, float(tempo_decorrido_s))
+    dur = max(0.08, float(duracao_total))
+    if t >= dur:
+        return (x_inicial if reduzir_movimento else float(distancia_saida), 0.0)
+
+    if reduzir_movimento:
+        opacidade_red = max(0.0, 1.0 - (t / dur))
+        return (float(x_inicial), opacidade_red)
+
+    t_recuo = min(DURACAO_RECUO_SAIDA_TOAST_SEGUNDOS, dur * 0.28)
+    x_pico_recuo = float(x_inicial) - AMPLITUDE_RECUO_ESQUERDA_PX
+
+    if t <= t_recuo:
+        u = t / max(0.001, t_recuo)
+        # Curva ease-out nítida no recuo à esquerda
+        curva_recuo = math.sin(u * (math.pi * 0.5))
+        return (float(x_inicial) - (AMPLITUDE_RECUO_ESQUERDA_PX * curva_recuo), 1.0)
+
+    u_saida = (t - t_recuo) / max(0.001, dur - t_recuo)
+    # Disparo acelerado suave (potência 2.2) voltando para dentro da gaveta pela direita
+    fator_disparo = u_saida ** 2.2
+    x_atual = x_pico_recuo + ((float(distancia_saida) - x_pico_recuo) * fator_disparo)
+    opacidade = 1.0 if u_saida < 0.35 else max(0.0, 1.0 - ((u_saida - 0.35) / 0.65))
+    return (x_atual, opacidade)
 
 
 def calcular_cor_progresso_toast(
@@ -1449,12 +1505,16 @@ class VisaoToastNotificacao(NSView):
         margem: float = 4.0,
     ) -> tuple[float, float, float, float, float, float, float]:
         altura_util = altura_cartao - 4.0
-        cartao_x = margem + float(item["deslocamento_x"])
+        cartao_x = MARGEM_RECUO_ESQUERDA_TOAST + margem + float(item["deslocamento_x"])
         cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
         btn_tam = 18.0
         btn_x = cartao_x + 5.0
         btn_y = cartao_y + altura_util - btn_tam - 5.0
         return (cartao_x, cartao_y, largura_cartao, altura_util, btn_x, btn_y, btn_tam)
+
+    @objc.python_method
+    def _largura_cartao_efetiva(self, largura_view: float, margem: float = 4.0) -> float:
+        return max(120.0, float(largura_view) - MARGEM_RECUO_ESQUERDA_TOAST - (margem * 2.0))
 
     @objc.python_method
     def _atualizar_hover_ponto(self, px: float, py: float) -> None:
@@ -1463,7 +1523,7 @@ class VisaoToastNotificacao(NSView):
         altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
         margem = 4.0
         limites = self.bounds()
-        largura_cartao = float(limites.size.width) - (margem * 2.0)
+        largura_cartao = self._largura_cartao_efetiva(float(limites.size.width), margem)
         altura_total = float(limites.size.height)
 
         novo_id_hover: Optional[int] = None
@@ -1529,7 +1589,7 @@ class VisaoToastNotificacao(NSView):
         altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
         margem = 4.0
         limites = self.bounds()
-        largura_cartao = float(limites.size.width) - (margem * 2.0)
+        largura_cartao = self._largura_cartao_efetiva(float(limites.size.width), margem)
         altura_total = float(limites.size.height)
 
         for item in self._itens:
@@ -1555,6 +1615,7 @@ class VisaoToastNotificacao(NSView):
             item["persistente"] = False
             item["saindo"] = True
             item["instante_saida"] = time.monotonic()
+            item["x_inicio_saida"] = float(item.get("deslocamento_x", 0.0))
             if self._id_hover == item.get("id"):
                 self._id_hover = None
                 self._hover_botao_fechar = False
@@ -1700,7 +1761,7 @@ class VisaoToastNotificacao(NSView):
         duracao_limpa = max(0.6, float(duracao_segundos or DURACAO_PADRAO_TOAST_SEGUNDOS))
         max_visiveis = self._obter_max_visiveis()
 
-        # Atualiza no lugar quando o mesmo grupo lógico já está ativo (sem reter estado residual)
+        # Atualiza no lugar quando o mesmo grupo lógico já está ativo (preservando instante_entrada para não teleportar)
         if chave:
             for item in self._itens:
                 if item.get("chave_grupo") == chave and not item.get("saindo"):
@@ -1744,6 +1805,7 @@ class VisaoToastNotificacao(NSView):
             "duracao_segundos": duracao_limpa,
             "persistente": bool(persistente),
             "instante_criacao": agora,
+            "instante_entrada": agora,
             "instante_inicio_progresso": agora,
             "progresso_fixo": _limitar_intervalo(float(progresso), 0.0, 1.0) if progresso is not None else None,
             "progresso_automatico_tempo": bool(progresso_automatico_tempo),
@@ -1753,8 +1815,10 @@ class VisaoToastNotificacao(NSView):
             "rotulo_progresso": str(rotulo_progresso).strip() if rotulo_progresso else "",
             "saindo": False,
             "instante_saida": 0.0,
+            "x_inicio_saida": 0.0,
             "deslocamento_x": LARGURA_TOAST + 24.0,
             "deslocamento_y": 0.0,
+            "opacidade_saida": 1.0,
         }
         self._proximo_id += 1
 
@@ -1768,12 +1832,13 @@ class VisaoToastNotificacao(NSView):
                 for excedente in ativos[max_visiveis:]:
                     excedente["saindo"] = True
                     excedente["instante_saida"] = agora
+                    excedente["x_inicio_saida"] = float(excedente.get("deslocamento_x", 0.0))
 
         self.setNeedsDisplay_(True)
 
     @objc.python_method
     def iniciar_saida(self, chave_grupo: Optional[str] = None) -> None:
-        """Recolhe um toast específico (ou todos) deslizando de volta para a gaveta (sem explosão)."""
+        """Recolhe um toast específico (ou todos) com recuo à esquerda e disparo à direita."""
         agora = time.monotonic()
         for item in self._itens:
             if item.get("saindo"):
@@ -1782,6 +1847,7 @@ class VisaoToastNotificacao(NSView):
                 item["persistente"] = False
                 item["saindo"] = True
                 item["instante_saida"] = agora
+                item["x_inicio_saida"] = float(item.get("deslocamento_x", 0.0))
         self.setNeedsDisplay_(True)
 
     @objc.python_method
@@ -1799,10 +1865,19 @@ class VisaoToastNotificacao(NSView):
                 item["persistente"] = False
                 item["saindo"] = True
                 item["instante_saida"] = agora
+                item["x_inicio_saida"] = float(item.get("deslocamento_x", 0.0))
                 removidos += 1
         if removidos:
             self.setNeedsDisplay_(True)
         return removidos
+
+    @objc.python_method
+    def possui_transicao_ativa(self) -> bool:
+        """Indica se há algum toast entrando, saindo ou reposicionando (para subir para 60fps)."""
+        for item in self._itens:
+            if item.get("saindo") or abs(float(item.get("deslocamento_x", 0.0))) > 0.6:
+                return True
+        return False
 
     @objc.python_method
     def ocultar_imediato(self) -> None:
@@ -1818,21 +1893,31 @@ class VisaoToastNotificacao(NSView):
         estilo = self._obter_estilo_toast()
         altura_cartao = ALTURA_TOAST_COMPACTO if estilo == "compacto_minimal" else ALTURA_TOAST
         passo_y = altura_cartao + ESPACAMENTO_TOAST
+        reduzir_mov = preferencia_reduzir_movimento_ativa()
 
         restantes: list[dict] = []
         indice_visivel = 0
         for item in self._itens:
             if item["saindo"]:
-                if (agora - item["instante_saida"]) >= 0.28:
+                decorrido_saida = max(0.0, agora - float(item.get("instante_saida") or agora))
+                if decorrido_saida >= DURACAO_SAIDA_TOAST_SEGUNDOS:
                     continue
-                # Volta suavemente para dentro da gaveta pela direita (nunca explode)
-                item["deslocamento_x"] += ((LARGURA_TOAST + 36.0) - item["deslocamento_x"]) * 0.28
+                x_saida, op_saida = calcular_deslocamento_saida_toast(
+                    tempo_decorrido_s=decorrido_saida,
+                    x_inicial=float(item.get("x_inicio_saida", 0.0)),
+                    distancia_saida=LARGURA_TOAST + 42.0,
+                    duracao_total=DURACAO_SAIDA_TOAST_SEGUNDOS,
+                    reduzir_movimento=reduzir_mov,
+                )
+                item["deslocamento_x"] = x_saida
+                item["opacidade_saida"] = op_saida
                 restantes.append(item)
                 continue
 
             if not item["persistente"] and (agora - item["instante_criacao"]) >= item["duracao_segundos"]:
                 item["saindo"] = True
                 item["instante_saida"] = agora
+                item["x_inicio_saida"] = float(item.get("deslocamento_x", 0.0))
                 restantes.append(item)
                 continue
 
@@ -1854,13 +1939,22 @@ class VisaoToastNotificacao(NSView):
                 item["persistente"] = False
                 item["saindo"] = True
                 item["instante_saida"] = agora
+                item["x_inicio_saida"] = float(item.get("deslocamento_x", 0.0))
                 restantes.append(item)
                 continue
 
-            # Efeito gaveta suave da direita (x=+372) para posição final (x=0)
-            item["deslocamento_x"] *= 0.70
-            if abs(item["deslocamento_x"]) < 0.5:
+            # Entrada fluida baseada em tempo real (ease-out cúbico de 220ms) usando o menor entre instante_entrada e instante_criacao
+            instante_ent = min(
+                float(item.get("instante_entrada", item["instante_criacao"])),
+                float(item["instante_criacao"]),
+            )
+            decorrido_entrada = max(0.0, agora - instante_ent)
+            if reduzir_mov or decorrido_entrada >= 0.22:
                 item["deslocamento_x"] = 0.0
+            else:
+                u_ent = decorrido_entrada / 0.22
+                ease_out = 1.0 - ((1.0 - u_ent) ** 3)
+                item["deslocamento_x"] = (LARGURA_TOAST + 24.0) * (1.0 - ease_out)
 
             # Empilhamento em prédio: empurra toasts antigos suavemente para baixo
             alvo_y = float(indice_visivel * passo_y)
@@ -1946,6 +2040,27 @@ class VisaoToastNotificacao(NSView):
             Quartz.CGContextAddLineToPoint(contexto_cg, centro_x - 1.0, centro_y - 2.8)
             Quartz.CGContextAddLineToPoint(contexto_cg, centro_x + 4.0, centro_y + 2.8)
             Quartz.CGContextStrokePath(contexto_cg)
+        elif tipo == "alerta_modelo":
+            # Ícone vetorial de sininho (🔔) com leve balanço e ponto de alerta vermelho
+            angulo = math.sin(tempo * 10.0) * 0.16 * max(0.0, 1.0 - tempo * 0.35)
+            Quartz.CGContextTranslateCTM(contexto_cg, centro_x, centro_y)
+            Quartz.CGContextRotateCTM(contexto_cg, angulo)
+            # Cúpula do sino em âmbar dourado
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.96 * opacidade)
+            Quartz.CGContextMoveToPoint(contexto_cg, -6.4, -3.4)
+            Quartz.CGContextAddLineToPoint(contexto_cg, 6.4, -3.4)
+            Quartz.CGContextAddCurveToPoint(contexto_cg, 5.2, -1.6, 4.8, 1.4, 4.2, 4.2)
+            Quartz.CGContextAddCurveToPoint(contexto_cg, 3.0, 7.2, -3.0, 7.2, -4.2, 4.2)
+            Quartz.CGContextAddCurveToPoint(contexto_cg, -4.8, 1.4, -5.2, -1.6, -6.4, -3.4)
+            Quartz.CGContextClosePath(contexto_cg)
+            Quartz.CGContextFillPath(contexto_cg)
+            # Badalo na base
+            Quartz.CGContextAddArc(contexto_cg, 0.0, -5.0, 2.0, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
+            # Ponto de alerta vermelho no canto superior direito do sino
+            Quartz.CGContextSetRGBFillColor(contexto_cg, 239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0, 0.98 * opacidade)
+            Quartz.CGContextAddArc(contexto_cg, 5.4, 5.4, 2.8, 0.0, 2.0 * math.pi, 0)
+            Quartz.CGContextFillPath(contexto_cg)
         elif tipo in ("aviso", "erro"):
             r, g, b = (245.0 / 255.0, 158.0 / 255.0, 11.0 / 255.0) if tipo == "aviso" else (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
             Quartz.CGContextSetRGBFillColor(contexto_cg, r, g, b, 0.95 * opacidade)
@@ -2037,20 +2152,27 @@ class VisaoToastNotificacao(NSView):
         altura_cartao = ALTURA_TOAST_COMPACTO if compacto else ALTURA_TOAST
         altura_util = altura_cartao - 4.0
         margem = 4.0
-        largura_cartao = float(limites.size.width) - (margem * 2.0)
+        largura_cartao = self._largura_cartao_efetiva(float(limites.size.width), margem)
         altura_total = float(limites.size.height)
 
         # Desenha de baixo para cima para que o toast mais novo fique sempre por cima no prédio
         for item in reversed(self._itens):
-            decorrido = max(0.0, agora - item["instante_criacao"])
+            decorrido = max(
+                0.0,
+                agora
+                - min(
+                    float(item.get("instante_entrada", item["instante_criacao"])),
+                    float(item["instante_criacao"]),
+                ),
+            )
             if item["saindo"]:
-                opacidade = max(0.0, 1.0 - ((agora - item["instante_saida"]) / 0.25))
+                opacidade = float(item.get("opacidade_saida", 0.0))
             else:
                 opacidade = _limitar_intervalo(decorrido / 0.14, 0.28, 1.0)
             if opacidade <= 0.02:
                 continue
 
-            cartao_x = margem + float(item["deslocamento_x"])
+            cartao_x = MARGEM_RECUO_ESQUERDA_TOAST + margem + float(item["deslocamento_x"])
             cartao_y = altura_total - altura_cartao - margem - float(item["deslocamento_y"])
             raio = 16.0 if compacto else 13.0
 
@@ -2360,6 +2482,12 @@ class OverlayFlutuanteNativo:
             self._reafirmar_painel_frente(self._painel_bolha)
 
     def _ao_trocar_janela_ou_espaco(self) -> None:
+        try:
+            from input_hunter import limpar_cache_campo_ax
+
+            limpar_cache_campo_ax()
+        except Exception:
+            pass
         self._reafirmar_frente_ativos()
         # Reafirma após a animação de deslize com 3 dedos (~0.35s e ~0.80s) concluir no WindowServer
         if hasattr(AppHelper, "callLater"):
@@ -2408,10 +2536,10 @@ class OverlayFlutuanteNativo:
             )
             painel_bolha.setContentView_(visao_bolha)
 
-            quadro_toast = _obter_quadro_toast(LARGURA_TOAST, ALTURA_PILHA_TOASTS)
+            quadro_toast = _obter_quadro_toast(LARGURA_PAINEL_TOAST, ALTURA_PILHA_TOASTS)
             painel_toast = self._configurar_painel_flutuante(quadro_toast)
             visao_toast = VisaoToastNotificacao.alloc().initWithFrame_(
-                NSMakeRect(0.0, 0.0, LARGURA_TOAST, ALTURA_PILHA_TOASTS)
+                NSMakeRect(0.0, 0.0, LARGURA_PAINEL_TOAST, ALTURA_PILHA_TOASTS)
             )
             painel_toast.setContentView_(visao_toast)
 
@@ -2433,9 +2561,9 @@ class OverlayFlutuanteNativo:
         if self._painel_toast is None or self._visao_toast is None:
             return
         altura_dinamica = self._visao_toast.calcular_altura_necessaria()
-        quadro_toast = _obter_quadro_toast(LARGURA_TOAST, altura_dinamica)
+        quadro_toast = _obter_quadro_toast(LARGURA_PAINEL_TOAST, altura_dinamica)
         self._painel_toast.setFrame_display_(quadro_toast, False)
-        self._visao_toast.setFrame_(NSMakeRect(0.0, 0.0, LARGURA_TOAST, altura_dinamica))
+        self._visao_toast.setFrame_(NSMakeRect(0.0, 0.0, LARGURA_PAINEL_TOAST, altura_dinamica))
         tem_ativo = self._visao_toast.quantidade_ativos() > 0
         self._painel_toast.setIgnoresMouseEvents_(not tem_ativo)
         try:
@@ -2557,8 +2685,16 @@ class OverlayFlutuanteNativo:
                 ):
                     self._evento_atividade.clear()
 
+                self._em_transicao_60fps = bool(
+                    self._visao_toast is not None and self._visao_toast.possui_transicao_ativa()
+                )
+
             _executar_na_thread_principal(_atualizar_quadro_interface)
-            time.sleep(INTERVALO_QUADRO_SEGUNDOS)
+            time.sleep(
+                INTERVALO_QUADRO_TRANSICAO_SEGUNDOS
+                if getattr(self, "_em_transicao_60fps", False)
+                else INTERVALO_QUADRO_SEGUNDOS
+            )
 
     def _garantir_painel_inicial_visivel(self) -> None:
         """Inicializa os painéis e mantém o ponto de status visível em todos os Spaces."""
@@ -2715,6 +2851,7 @@ class OverlayFlutuanteNativo:
             self._sincronizar_geometria_e_clique_toast()
             self._painel_toast.orderFrontRegardless()
             self._toast_visivel = True
+            self._em_transicao_60fps = True
             self._evento_atividade.set()
 
         _executar_na_thread_principal(_mostrar_toast_interface)
@@ -2724,6 +2861,7 @@ class OverlayFlutuanteNativo:
         def _ocultar_toast_interface() -> None:
             if self._visao_toast is not None and self._toast_visivel:
                 self._visao_toast.iniciar_saida(chave_grupo=chave_grupo)
+                self._em_transicao_60fps = True
                 self._evento_atividade.set()
 
         _executar_na_thread_principal(_ocultar_toast_interface)
@@ -2741,6 +2879,7 @@ class OverlayFlutuanteNativo:
                         tipo=tipo,
                         quantidade=qtd,
                     )
+                    self._em_transicao_60fps = True
                     self._evento_atividade.set()
 
         _executar_na_thread_principal(_ocultar_por_tipo_interface)

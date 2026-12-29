@@ -16,17 +16,33 @@ from active_app import (
     obter_aplicativo_ativo,
     possui_campo_texto_focado,
 )
+from animacoes_insercao import motor_animacoes_insercao
+from central_notificacoes import central_notificacoes
 from config import DIRETORIO_AUDIOS, obter_configuracoes
 from history import gerenciador_historico
-from input_hunter import cacar_input_visivel, focar_elemento
+from input_hunter import (
+    cacar_input_visivel,
+    focar_elemento,
+    limpar_cache_campo_ax,
+    obter_coordenada_cursor_ou_campo_focado,
+)
 from inserter import inseridor
+from metricas_desempenho import coletor_desempenho
 from prompt_modal import exibir_alerta_selecao_campo
 from protocolo_inicializacao import protocolo_inicializacao
-from recorder import gravador
+from recorder import arquivo_possui_fala_real, gravador
 from rewriter import reescritor
 from roteador_chaves_groq import redigir_segredos, roteador_chaves_groq
 from registrador_logs import registrar_evento
-from transcriber import extrair_delta_sobreposto, transcritor
+from transcriber import (
+    extrair_delta_sobreposto,
+    filtrar_alucinacao_whisper,
+    transcritor,
+)
+from verificador_continuidade import (
+    separar_cauda_incompleta,
+    verificador_continuidade,
+)
 
 _DIRETORIO_AUDIOS_INICIAL = DIRETORIO_AUDIOS
 _MAX_AUTO_REINICIOS_JANELA = 3
@@ -41,15 +57,37 @@ _ROTULOS_PROVEDORES_CURTOS = {
 }
 
 
-def _rotular_provedor(nome_provedor: str) -> str:
-    """Converte identificador técnico do provedor em rótulo amigável em PT-BR."""
+def _rotular_provedor(nome_provedor: str, chave_apelido: Optional[str] = None) -> str:
+    """Converte identificador técnico do provedor em rótulo amigável em PT-BR (com apelido da chave Groq)."""
     if not nome_provedor:
         return "Local"
     base = nome_provedor.split(":", 1)[0]
     rotulo = _ROTULOS_PROVEDORES_CURTOS.get(base, base)
+    if base == "groq" and chave_apelido:
+        return f"{rotulo} · {chave_apelido}"
     if ":" in nome_provedor:
         return f"{rotulo} ({nome_provedor.split(':', 1)[1]})"
     return rotulo
+
+
+def calcular_duracao_recuperacao_segundos(
+    duracao_audio_ms: int, configuracoes=None
+) -> int:
+    """
+    Calcula a duração do toast/bolha 'Clique para copiar':
+    - Gravação < limiar (padrão 5 min / 300s): 30s (`duracao_bolha_recuperacao_segundos`);
+    - Gravação >= limiar (padrão 5 min / 300s): 60s (`duracao_bolha_recuperacao_longa_segundos`).
+    """
+    cfg = configuracoes or obter_configuracoes()
+    limiar_seg = max(30, int(getattr(cfg, "limiar_gravacao_longa_segundos", 300) or 300))
+    dur_normal = max(5, int(getattr(cfg, "duracao_bolha_recuperacao_segundos", 30) or 30))
+    dur_longa = max(
+        dur_normal,
+        int(getattr(cfg, "duracao_bolha_recuperacao_longa_segundos", 60) or 60),
+    )
+    if int(duracao_audio_ms or 0) >= (limiar_seg * 1000):
+        return dur_longa
+    return dur_normal
 
 
 def _obter_diretorio_audios() -> Path:
@@ -96,9 +134,11 @@ class SessaoStreamingFatias:
         self._thread: Optional[threading.Thread] = None
 
         self.fatias_processadas: int = 0
+        self.fatias_silenciosas: int = 0
         self.texto_bruto_acumulado: str = ""
         self.texto_final_acumulado: str = ""
         self.contexto_atual: Optional[str] = None
+        self.cauda_costura_pendente: str = ""
         self.trechos_pendentes_insercao: list[str] = []
         self.inseriu_alguma_parte: bool = False
         self.foco_confirmado: bool = False
@@ -108,6 +148,8 @@ class SessaoStreamingFatias:
         self.erros_fatias: list[str] = []
         self.tempo_total_ms: int = 0
         self._chaves_toasts_emitidos: list[str] = []
+        self._tarefas_pos_stt: list[asyncio.Task] = []
+        self._trava_ordenacao_insercao: Optional[asyncio.Lock] = None
 
     @property
     def possui_fatias_enfileiradas(self) -> bool:
@@ -170,19 +212,39 @@ class SessaoStreamingFatias:
             self._concluida.set()
 
     async def _consumir_fila_assincrona(self) -> None:
-        while True:
-            item = self._fila.get()
+        self._trava_ordenacao_insercao = asyncio.Lock()
+        try:
+            while True:
+                item = await asyncio.to_thread(self._fila.get)
+                try:
+                    if item is None:
+                        break
+                    if self._cancelada.is_set():
+                        continue
+                    numero_parte, caminho_fatia = item
+                    await self._processar_fatia_unica(numero_parte, caminho_fatia)
+                except Exception as erro:
+                    self.erros_fatias.append(f"Parte {item}: {redigir_segredos(str(erro))}")
+                finally:
+                    self._fila.task_done()
+            # Aguarda conclusão ordenada de todas as tarefas de LLM/inserção disparadas em pipeline
+            if self._tarefas_pos_stt:
+                await asyncio.gather(*self._tarefas_pos_stt, return_exceptions=True)
+                self._tarefas_pos_stt.clear()
+        finally:
+            self._trava_ordenacao_insercao = None
             try:
-                if item is None:
-                    break
-                if self._cancelada.is_set():
-                    continue
-                numero_parte, caminho_fatia = item
-                await self._processar_fatia_unica(numero_parte, caminho_fatia)
-            except Exception as erro:
-                self.erros_fatias.append(f"Parte {item}: {redigir_segredos(str(erro))}")
-            finally:
-                self._fila.task_done()
+                if hasattr(transcritor, "provedor_groq") and hasattr(
+                    transcritor.provedor_groq, "fechar_cliente_loop_atual"
+                ):
+                    await transcritor.provedor_groq.fechar_cliente_loop_atual()
+            except Exception:
+                pass
+            try:
+                if hasattr(reescritor, "fechar_cliente_loop_atual"):
+                    await reescritor.fechar_cliente_loop_atual()
+            except Exception:
+                pass
 
     async def _processar_fatia_unica(self, numero_parte: int, caminho_fatia: Path) -> None:
         if self._cancelada.is_set():
@@ -191,6 +253,24 @@ class SessaoStreamingFatias:
             return
 
         configuracoes = obter_configuracoes()
+        if bool(getattr(configuracoes, "filtro_silencio_alucinacao_ativo", True)):
+            tem_fala_fatia, metricas_fatia = arquivo_possui_fala_real(caminho_fatia)
+            if not tem_fala_fatia:
+                self.fatias_silenciosas += 1
+                registrar_evento(
+                    "daemon",
+                    "streaming_fatia_silencio",
+                    "Fatia silenciosa descartada antes do STT (anti-alucinação)",
+                    id_sessao=self.id_sessao,
+                    parte=numero_parte,
+                    motivo=metricas_fatia.get("motivo"),
+                    rms_vocal_max=metricas_fatia.get("rms_vocal_max"),
+                )
+                return
+
+        if self._cancelada.is_set():
+            return
+
         modo_toasts = getattr(configuracoes, "modo_toasts_fatias", "individual") or "individual"
         chave_toast = (
             f"fatia_{self.id_sessao}_{numero_parte}"
@@ -224,15 +304,23 @@ class SessaoStreamingFatias:
             rotulo_progresso=f"P{numero_parte}",
         )
 
-        resultado = await asyncio.wait_for(
-            transcritor.transcrever_fatia_unica(
-                caminho_fatia,
-                idioma=self.idioma,
-                contexto_anterior=self.contexto_atual,
-                ao_trocar_provedor=_ao_trocar_motor,
-            ),
-            timeout=90.0,
-        )
+        try:
+            t_stt_fatia = time.perf_counter()
+            resultado = await asyncio.wait_for(
+                transcritor.transcrever_fatia_unica(
+                    caminho_fatia,
+                    idioma=self.idioma,
+                    contexto_anterior=self.contexto_atual,
+                    ao_trocar_provedor=_ao_trocar_motor,
+                ),
+                timeout=90.0,
+            )
+            coletor_desempenho.registrar_etapa(
+                "upload_stt", (time.perf_counter() - t_stt_fatia) * 1000.0
+            )
+        except Exception as erro_stt_fatia:
+            self._servico._ocultar_toast(chave_toast)
+            raise erro_stt_fatia
         self.tempo_total_ms += int(resultado.get("took_ms", 0) or 0)
         registrar_evento(
             "daemon",
@@ -274,6 +362,8 @@ class SessaoStreamingFatias:
             self._servico._notificar_emergencia_local_uma_vez(provedor_fatia)
 
         trecho_bruto = (resultado.get("text") or "").strip()
+        if not trecho_bruto and resultado.get("alucinacao_filtrada"):
+            self.fatias_silenciosas += 1
         delta_final = ""
         inseriu_nesta_fatia = False
         if trecho_bruto:
@@ -284,55 +374,143 @@ class SessaoStreamingFatias:
             self.contexto_atual = novo_bruto[-160:]
 
             if delta_bruto:
-                if self.reescrever_por_fatia:
-                    res_reescrita = await reescritor.reescrever(
-                        texto_bruto=delta_bruto,
-                        tom=self.tom,
-                        correcao_gramatical=self.correcao_gramatical,
-                        traduzir_para_ingles=self.deve_traduzir,
-                        tempo_limite_segundos=12.0,
-                    )
-                    if self._cancelada.is_set():
-                        self._servico._ocultar_toast(chave_toast)
-                        return
-                    delta_final = (res_reescrita.get("text") or delta_bruto).strip()
-                    if res_reescrita.get("grammar_fixed"):
-                        self.gramatica_aplicada = True
-                else:
-                    delta_final = delta_bruto
-
-                self.texto_final_acumulado = (
-                    f"{self.texto_final_acumulado} {delta_final}".strip()
-                    if self.texto_final_acumulado
-                    else delta_final
-                )
-
+                # 1. Costura fronteira e verifica frase cortada no texto BRUTO (antes da pontuação LLM)
                 if self.inserir_progressivo and not self._cancelada.is_set():
-                    # Drena quaisquer trechos pendentes ANTES do delta atual para manter ordem exata
-                    bloco_para_inserir = (
-                        " ".join([*self.trechos_pendentes_insercao, delta_final]).strip()
-                        if self.trechos_pendentes_insercao
+                    texto_bruto_costurado = (
+                        verificador_continuidade.costurar_fronteira(
+                            self.cauda_costura_pendente, delta_bruto
+                        )
+                        if self.cauda_costura_pendente
+                        else delta_bruto
+                    )
+                    self.cauda_costura_pendente = ""
+
+                    trecho_bruto_pronto = texto_bruto_costurado
+                    modo_verif = str(
+                        getattr(configuracoes, "modo_verificador_continuidade", "decision_api")
+                        or "decision_api"
+                    ).lower()
+                    with self._trava:
+                        tem_proxima_fatia = (not self._encerrar_solicitado) or (
+                            numero_parte < len(self._caminhos_enfileirados)
+                        )
+                    if tem_proxima_fatia and modo_verif != "corte_seco":
+                        t_verif = time.perf_counter()
+                        try:
+                            decisao = await verificador_continuidade.verificar_frase_cortada(
+                                texto_bruto_costurado
+                            )
+                            coletor_desempenho.registrar_etapa(
+                                "verificador_frase", (time.perf_counter() - t_verif) * 1000.0
+                            )
+                            if decisao.get("cortada"):
+                                pronta, cauda = separar_cauda_incompleta(texto_bruto_costurado)
+                                if cauda:
+                                    trecho_bruto_pronto = pronta
+                                    self.cauda_costura_pendente = cauda
+                                    registrar_evento(
+                                        "daemon",
+                                        "buffer_costura_retido",
+                                        "Cauda de frase incompleta retida para emenda na próxima fatia",
+                                        id_sessao=self.id_sessao,
+                                        parte=numero_parte,
+                                        motor=decisao.get("motor"),
+                                        confianca=decisao.get("confianca"),
+                                        palavras_retidas=len(cauda.split()),
+                                    )
+                        except Exception:
+                            pass
+
+                    # 2. Reescreve apenas o trecho pronto já costurado (evita maiúscula no meio da frase)
+                    if trecho_bruto_pronto:
+                        if self.reescrever_por_fatia:
+                            t_llm = time.perf_counter()
+                            res_reescrita = await reescritor.reescrever(
+                                texto_bruto=trecho_bruto_pronto,
+                                tom=self.tom,
+                                correcao_gramatical=self.correcao_gramatical,
+                                traduzir_para_ingles=self.deve_traduzir,
+                                tempo_limite_segundos=12.0,
+                            )
+                            coletor_desempenho.registrar_etapa(
+                                "reescrita_llm", (time.perf_counter() - t_llm) * 1000.0
+                            )
+                            if self._cancelada.is_set():
+                                self._servico._ocultar_toast(chave_toast)
+                                return
+                            trecho_para_colar_agora = (
+                                res_reescrita.get("text") or trecho_bruto_pronto
+                            ).strip()
+                            if res_reescrita.get("grammar_fixed"):
+                                self.gramatica_aplicada = True
+                        else:
+                            trecho_para_colar_agora = trecho_bruto_pronto
+                    else:
+                        trecho_para_colar_agora = ""
+
+                    if trecho_para_colar_agora:
+                        delta_final = trecho_para_colar_agora
+                        self.texto_final_acumulado = (
+                            f"{self.texto_final_acumulado} {trecho_para_colar_agora}".strip()
+                            if self.texto_final_acumulado
+                            else trecho_para_colar_agora
+                        )
+
+                    # 3. Drena quaisquer trechos pendentes ANTES do trecho atual para manter ordem exata
+                    partes_envio = [*self.trechos_pendentes_insercao]
+                    if trecho_para_colar_agora:
+                        partes_envio.append(trecho_para_colar_agora)
+                    bloco_para_inserir = " ".join(partes_envio).strip()
+
+                    if bloco_para_inserir:
+                        t_colar = time.perf_counter()
+                        inseriu, confirmou_foco = self._servico._inserir_trecho_no_campo(
+                            bloco_para_inserir,
+                            configuracoes,
+                            exigir_foco_confirmado=True,
+                            forcar_espaco_inicial=self.inseriu_alguma_parte,
+                        )
+                        coletor_desempenho.registrar_etapa(
+                            "colar", (time.perf_counter() - t_colar) * 1000.0
+                        )
+                        if inseriu:
+                            self.trechos_pendentes_insercao.clear()
+                            self.inseriu_alguma_parte = True
+                            inseriu_nesta_fatia = True
+                            if confirmou_foco:
+                                self.foco_confirmado = True
+                        elif trecho_para_colar_agora:
+                            self.trechos_pendentes_insercao.append(trecho_para_colar_agora)
+                else:
+                    if self.reescrever_por_fatia:
+                        res_reescrita = await reescritor.reescrever(
+                            texto_bruto=delta_bruto,
+                            tom=self.tom,
+                            correcao_gramatical=self.correcao_gramatical,
+                            traduzir_para_ingles=self.deve_traduzir,
+                            tempo_limite_segundos=12.0,
+                        )
+                        if self._cancelada.is_set():
+                            self._servico._ocultar_toast(chave_toast)
+                            return
+                        delta_final = (res_reescrita.get("text") or delta_bruto).strip()
+                        if res_reescrita.get("grammar_fixed"):
+                            self.gramatica_aplicada = True
+                    else:
+                        delta_final = delta_bruto
+                    self.texto_final_acumulado = (
+                        f"{self.texto_final_acumulado} {delta_final}".strip()
+                        if self.texto_final_acumulado
                         else delta_final
                     )
-                    inseriu, confirmou_foco = self._servico._inserir_trecho_no_campo(
-                        bloco_para_inserir,
-                        configuracoes,
-                        exigir_foco_confirmado=True,
-                    )
-                    if inseriu:
-                        self.trechos_pendentes_insercao.clear()
-                        self.inseriu_alguma_parte = True
-                        inseriu_nesta_fatia = True
-                        if confirmou_foco:
-                            self.foco_confirmado = True
-                    else:
-                        self.trechos_pendentes_insercao.append(delta_final)
 
         if self._cancelada.is_set():
             self._servico._ocultar_toast(chave_toast)
             return
 
-        rotulo_motor = _rotular_provedor(provedor_fatia)
+        rotulo_motor = _rotular_provedor(
+            provedor_fatia, resultado.get("chave_apelido")
+        )
         sub_ok = (
             f"Inserido no campo · {rotulo_motor}"
             if (delta_final and self.inserir_progressivo and inseriu_nesta_fatia)
@@ -368,6 +546,7 @@ class ServicoVoz:
         self.ao_solicitar_reinicio: Optional[Callable[[str], None]] = None
         self._observadores_status: list[Callable[[str, Optional[str]], None]] = []
         self._ultimo_texto_transcrito: str = ""
+        self._ultima_duracao_audio_ms: int = 0
         self._erros_consecutivos: int = 0
         self._instante_tecla_pressionada: float = 0.0
         self._reparo_em_andamento: bool = False
@@ -432,6 +611,10 @@ class ServicoVoz:
     def obter_ultimo_texto_transcrito(self) -> str:
         """Retorna o texto final da última transcrição concluída em memória."""
         return self._ultimo_texto_transcrito
+
+    def obter_ultima_duracao_audio_ms(self) -> int:
+        """Retorna a duração (em ms) da última gravação concluída para dimensionar o toast de cópia."""
+        return int(self._ultima_duracao_audio_ms or 0)
 
     def copiar_ultimo_texto(self, texto_opcional: Optional[str] = None) -> bool:
         """Copia o texto informado (ou a última transcrição) para a área de transferência."""
@@ -551,43 +734,95 @@ class ServicoVoz:
         )
 
     def verificar_e_notificar_alertas_chaves(self) -> list[dict]:
-        """Verifica chaves Groq com erro persistente (1–2 dias) e notifica até 2x/dia em uso."""
+        """Verifica chaves em quarentena permanente ou erro persistente e notifica até 2x/dia com sininho."""
         try:
             alertas = roteador_chaves_groq.verificar_alertas_chaves_persistentes()
         except Exception:
             return []
         for alerta in alertas:
             apelido = alerta.get("apelido") or "Chave Groq"
+            escopo = str(alerta.get("escopo") or "stt").upper()
+            eh_perm = bool(alerta.get("quarentena_permanente"))
             dias = alerta.get("dias_com_erro", 1)
             num_hoje = alerta.get("alerta_numero_hoje", 1)
             lim_dia = alerta.get("limite_alertas_dia", 2)
+            titulo = (
+                f"Quarentena permanente ({escopo})"
+                if eh_perm
+                else f"Chave {escopo} falhando há {dias}d"
+            )
+            subtitulo = (
+                f"{apelido} ({alerta.get('chave_mascarada', '')}) · aviso {num_hoje}/{lim_dia}"
+            )
+            try:
+                central_notificacoes.adicionar(
+                    titulo=titulo,
+                    mensagem=f"{apelido} ({alerta.get('chave_mascarada', '')}): {alerta.get('ultimo_erro_motivo', '')}",
+                    tipo="quarentena_permanente" if eh_perm else "alerta_modelo",
+                    escopo=str(alerta.get("escopo") or "stt"),
+                    id_chave=str(alerta.get("id_chave") or ""),
+                    apelido_chave=apelido,
+                    acoes=["testar_chave", "liberar_molho"] if escopo in ("STT", "LLM") else ["testar_decisao"],
+                    chave_dedupe=f"alerta_{alerta.get('escopo')}_{alerta.get('id_chave')}",
+                )
+            except Exception:
+                pass
             self._emitir_toast(
-                f"Chave Groq falhando há {dias}d",
-                f"{apelido} ({alerta.get('chave_mascarada', '')}) · aviso {num_hoje}/{lim_dia}",
-                tipo="aviso",
-                duracao_segundos=6.0,
-                chave_grupo=f"alerta_chave_{alerta.get('id_chave')}",
+                titulo,
+                subtitulo,
+                tipo="alerta_modelo",
+                duracao_segundos=6.5,
+                chave_grupo=f"alerta_chave_{alerta.get('escopo')}_{alerta.get('id_chave')}",
             )
         return alertas
+
+    def _disparar_animacao_colagem_cursor(self, elemento_alvo=None) -> None:
+        """Dispara a animação de inserção configurada exatamente no cursor no momento da colagem."""
+        try:
+            cfg = obter_configuracoes()
+            estilo = str(getattr(cfg, "animacao_insercao_estilo", "raio") or "raio").lower()
+            if estilo == "desativado":
+                return
+            coord = obter_coordenada_cursor_ou_campo_focado(elemento_preferido=elemento_alvo)
+            motor_animacoes_insercao.disparar_na_colagem(
+                alvo_x=float(coord.get("x", 720.0)),
+                alvo_y=float(coord.get("y", 420.0)),
+            )
+        except Exception:
+            pass
 
     def _inserir_trecho_no_campo(
         self,
         texto: str,
         configuracoes,
         exigir_foco_confirmado: bool = False,
+        forcar_espaco_inicial: bool = False,
     ) -> tuple[bool, bool]:
         """Insere um trecho de texto no campo focado (ou caça campo visível), retornando `(inseriu, foco_confirmado)`."""
         texto_limpo = (texto or "").strip()
         if not texto_limpo:
             return False, False
-        possui_foco_estrito, _nome_app, _elemento_focado = encontrar_editavel_focado()
+
+        def _chamar_inseridor(conteudo: str) -> bool:
+            if forcar_espaco_inicial:
+                try:
+                    return bool(
+                        inseridor.inserir_texto(
+                            conteudo,
+                            metodo=configuracoes.metodo_insercao,
+                            forcar_espaco_inicial=True,
+                        )
+                    )
+                except TypeError:
+                    pass
+            return bool(inseridor.inserir_texto(conteudo, metodo=configuracoes.metodo_insercao))
+
+        possui_foco_estrito, _nome_app, elemento_focado = encontrar_editavel_focado()
         foco_confirmado = bool(possui_foco_estrito)
 
         if possui_foco_estrito:
-            inserido = inseridor.inserir_texto(
-                texto_limpo, metodo=configuracoes.metodo_insercao
-            )
-            return bool(inserido), foco_confirmado
+            self._disparar_animacao_colagem_cursor(elemento_focado)
+            return _chamar_inseridor(texto_limpo), foco_confirmado
 
         if configuracoes.cacar_input_automatico:
             campo_alvo = cacar_input_visivel(
@@ -600,21 +835,17 @@ class ServicoVoz:
                 )
                 if focou_ok:
                     foco_confirmado = True
-                    time.sleep(0.08)
+                    time.sleep(0.06)
             if exigir_foco_confirmado and not foco_confirmado:
                 return False, False
-            inserido = inseridor.inserir_texto(
-                texto_limpo, metodo=configuracoes.metodo_insercao
-            )
-            return bool(inserido), foco_confirmado
+            self._disparar_animacao_colagem_cursor(campo_alvo)
+            return _chamar_inseridor(texto_limpo), foco_confirmado
 
         if exigir_foco_confirmado:
             return False, False
 
-        inserido = inseridor.inserir_texto(
-            texto_limpo, metodo=configuracoes.metodo_insercao
-        )
-        return bool(inserido), foco_confirmado
+        self._disparar_animacao_colagem_cursor(None)
+        return _chamar_inseridor(texto_limpo), foco_confirmado
 
     def _ocultar_toast(self, chave_grupo: Optional[str] = None) -> None:
         """Solicita fechamento suave de um toast específico pelo seu `chave_grupo`."""
@@ -978,6 +1209,7 @@ class ServicoVoz:
 
     def _executar_inicio(self, modo_historico: str = "hibrido") -> None:
         configuracoes = obter_configuracoes()
+        limpar_cache_campo_ax()
 
         possui_foco, _nome_app, papel = possui_campo_texto_focado()
         self._tinha_foco_no_inicio = possui_foco
@@ -1085,87 +1317,122 @@ class ServicoVoz:
                 return
 
             def _laco_fila() -> None:
-                while True:
-                    try:
-                        tarefa = self._fila_transcricoes.get(timeout=0.5)
-                    except queue.Empty:
-                        with self._trava_fila:
-                            if self._fila_transcricoes.empty() and self._itens_em_processamento <= 0:
-                                self._thread_trabalhador_fila = None
-                                break
-                        continue
+                laco_fifo = asyncio.new_event_loop()
+                asyncio.set_event_loop(laco_fifo)
+                ultimo_trabalho = time.monotonic()
+                try:
+                    while True:
+                        try:
+                            tarefa = self._fila_transcricoes.get(timeout=1.0)
+                        except queue.Empty:
+                            with self._trava_fila:
+                                ocioso_seg = time.monotonic() - ultimo_trabalho
+                                # Mantém o loop + pool TLS keep-alive aquecidos por 120s entre falas
+                                if (
+                                    self._fila_transcricoes.empty()
+                                    and self._itens_em_processamento <= 0
+                                    and ocioso_seg >= 120.0
+                                ):
+                                    self._thread_trabalhador_fila = None
+                                    break
+                            continue
 
-                    try:
-                        (
-                            id_item,
-                            caminho_item,
-                            duracao_item,
-                            fatias_item,
-                            info_app_item,
-                        ) = tarefa
-                        registrar_evento(
-                            "daemon",
-                            "fila_inicio",
-                            "Iniciando processamento da fila FIFO",
-                            id_registro=id_item,
-                            duracao_ms=duracao_item,
-                            fatias=len(fatias_item or []),
-                        )
-                        asyncio.run(
-                            self._processar_fluxo_completo(
+                        ultimo_trabalho = time.monotonic()
+
+                        try:
+                            (
                                 id_item,
                                 caminho_item,
                                 duracao_item,
-                                arquivos_fatias=fatias_item,
-                                info_app_origem=info_app_item,
+                                fatias_item,
+                                info_app_item,
+                            ) = tarefa
+                            registrar_evento(
+                                "daemon",
+                                "fila_inicio",
+                                "Iniciando processamento da fila FIFO",
+                                id_registro=id_item,
+                                duracao_ms=duracao_item,
+                                fatias=len(fatias_item or []),
                             )
-                        )
-                    except Exception as erro:
-                        registrar_evento(
-                            "daemon",
-                            "fila_erro",
-                            "Erro não tratado ao processar item da fila FIFO",
-                            nivel="ERROR",
-                            incluir_traceback=True,
-                            id_registro=id_item if "id_item" in locals() else "",
-                            erro=redigir_segredos(str(erro)),
-                        )
-                    finally:
-                        if "id_item" in locals() and id_item:
-                            self._ocultar_toast(f"transcrevendo_{id_item}")
-                        with self._trava_fila:
-                            self._itens_em_processamento = max(0, self._itens_em_processamento - 1)
-                            restantes = self._itens_em_processamento
-                        registrar_evento(
-                            "daemon",
-                            "fila_fim",
-                            "Item concluído na fila FIFO",
-                            id_registro=id_item if "id_item" in locals() else "",
-                            restantes=restantes,
-                            gravando=self._esta_gravando,
-                        )
+                            laco_fifo.run_until_complete(
+                                self._processar_fluxo_completo(
+                                    id_item,
+                                    caminho_item,
+                                    duracao_item,
+                                    arquivos_fatias=fatias_item,
+                                    info_app_origem=info_app_item,
+                                )
+                            )
+                        except Exception as erro:
+                            registrar_evento(
+                                "daemon",
+                                "fila_erro",
+                                "Erro não tratado ao processar item da fila FIFO",
+                                nivel="ERROR",
+                                incluir_traceback=True,
+                                id_registro=id_item if "id_item" in locals() else "",
+                                erro=redigir_segredos(str(erro)),
+                            )
+                        finally:
+                            if "id_item" in locals() and id_item:
+                                self._ocultar_toast(f"transcrevendo_{id_item}")
+                            with self._trava_fila:
+                                self._itens_em_processamento = max(0, self._itens_em_processamento - 1)
+                                restantes = self._itens_em_processamento
+                            registrar_evento(
+                                "daemon",
+                                "fila_fim",
+                                "Item concluído na fila FIFO",
+                                id_registro=id_item if "id_item" in locals() else "",
+                                restantes=restantes,
+                                gravando=self._esta_gravando,
+                            )
 
-                        if self._esta_gravando:
-                            if restantes == 0:
+                            if self._esta_gravando:
+                                if restantes == 0:
+                                    self._ocultar_toast("transcrevendo")
+                            elif restantes > 0:
+                                self._definir_status(
+                                    "processing",
+                                    f"Transcrevendo fila ({restantes} restante(s))...",
+                                )
+                                self._emitir_toast(
+                                    f"Na fila ({restantes} áudio(s))",
+                                    "Processando próxima gravação...",
+                                    tipo="transcrevendo",
+                                    persistente=True,
+                                    chave_grupo="transcrevendo",
+                                )
+                            else:
                                 self._ocultar_toast("transcrevendo")
-                        elif restantes > 0:
-                            self._definir_status(
-                                "processing",
-                                f"Transcrevendo fila ({restantes} restante(s))...",
-                            )
-                            self._emitir_toast(
-                                f"Na fila ({restantes} áudio(s))",
-                                "Processando próxima gravação...",
-                                tipo="transcrevendo",
-                                persistente=True,
-                                chave_grupo="transcrevendo",
-                            )
-                        else:
-                            self._ocultar_toast("transcrevendo")
-                            self._ocultar_toasts_por_tipo("transcrevendo")
-                            if self._estado_atual == "processing":
-                                self._definir_status("idle", "Concluído")
-                        self._fila_transcricoes.task_done()
+                                self._ocultar_toasts_por_tipo("transcrevendo")
+                                if self._estado_atual == "processing":
+                                    self._definir_status("idle", "Concluído")
+                            self._fila_transcricoes.task_done()
+                finally:
+                    async def _fechar_pools_fifo() -> None:
+                        try:
+                            if hasattr(transcritor, "provedor_groq") and hasattr(
+                                transcritor.provedor_groq, "fechar_cliente_loop_atual"
+                            ):
+                                await transcritor.provedor_groq.fechar_cliente_loop_atual()
+                        except Exception:
+                            pass
+                        try:
+                            if hasattr(reescritor, "fechar_cliente_loop_atual"):
+                                await reescritor.fechar_cliente_loop_atual()
+                        except Exception:
+                            pass
+
+                    try:
+                        laco_fifo.run_until_complete(_fechar_pools_fifo())
+                    except Exception:
+                        pass
+                    try:
+                        laco_fifo.close()
+                    except Exception:
+                        pass
 
             self._thread_trabalhador_fila = threading.Thread(
                 target=_laco_fila,
@@ -1191,7 +1458,11 @@ class ServicoVoz:
                 self._definir_status("idle", "Pronto")
             return
 
+        t_parar_ini = time.perf_counter()
         info_gravacao = gravador.parar(caminho_destino=caminho_audio, limpar_fatias=False)
+        coletor_desempenho.registrar_etapa(
+            "parar_gravacao", (time.perf_counter() - t_parar_ini) * 1000.0
+        )
         duracao_ms = int(info_gravacao.get("duration_ms", 0) or 0)
         fatias_sessao = [
             str(item) for item in (info_gravacao.get("chunks_paths") or []) if item
@@ -1215,7 +1486,12 @@ class ServicoVoz:
 
         caminho_final_audio = Path(info_gravacao.get("path") or caminho_audio)
 
-        if duracao_ms < 200 or info_gravacao.get("is_silent"):
+        sessao_previa = self._sessoes_streaming.get(id_registro)
+        streaming_ja_produziu = bool(
+            sessao_previa is not None
+            and (sessao_previa.fatias_processadas > 0 or sessao_previa.inseriu_alguma_parte)
+        )
+        if (duracao_ms < 200 or info_gravacao.get("is_silent")) and not streaming_ja_produziu:
             sessao_vazia = self._sessoes_streaming.pop(id_registro, None)
             if sessao_vazia is not None:
                 sessao_vazia.cancelar()
@@ -1302,6 +1578,7 @@ class ServicoVoz:
         info_app_origem: Optional[dict] = None,
     ) -> None:
         configuracoes = obter_configuracoes()
+        t_fluxo_ini = time.perf_counter()
         lista_fatias = [str(f) for f in (arquivos_fatias or []) if f]
         info_app_sessao = info_app_origem if info_app_origem is not None else self._info_app_ativo
         modo_toasts = getattr(configuracoes, "modo_toasts_fatias", "individual") or "individual"
@@ -1380,6 +1657,7 @@ class ServicoVoz:
             fatias_validas = [
                 Path(f) for f in lista_fatias if Path(f).exists() and Path(f).stat().st_size > 0
             ]
+            t_stt_ini = time.perf_counter()
             if fatias_validas:
                 if len(fatias_validas) > 1 and modo_toasts == "individual":
                     self._ocultar_toast(chave_toast_item)
@@ -1431,6 +1709,8 @@ class ServicoVoz:
                         timeout=180.0,
                     )
             self._ocultar_toast(chave_toast_item)
+            t_stt_ms = (time.perf_counter() - t_stt_ini) * 1000.0
+            coletor_desempenho.registrar_etapa("upload_stt", t_stt_ms)
             registrar_evento(
                 "daemon",
                 "stt_concluido",
@@ -1443,6 +1723,22 @@ class ServicoVoz:
                 caracteres=len(str(resultado_stt.get("text") or "")),
             )
             if not resultado_stt.get("ok") or not resultado_stt.get("text"):
+                if resultado_stt.get("ok") and resultado_stt.get("alucinacao_filtrada"):
+                    registrar_evento(
+                        "daemon",
+                        "alucinacao_descartada",
+                        "Texto fantasma de silêncio descartado pelo filtro anti-alucinação",
+                        id_registro=id_registro,
+                        provedor=resultado_stt.get("provider"),
+                    )
+                    gerenciador_historico.marcar_vazio(
+                        id_registro,
+                        duracao_ms,
+                        caminho_audio=str(caminho_audio),
+                    )
+                    if not self._esta_gravando and self._itens_em_processamento <= 1:
+                        self._definir_status("idle", "Silêncio detectado — nada inserido")
+                    return
                 mensagem_erro = redigir_segredos(
                     resultado_stt.get("error") or "Transcrição não retornou texto"
                 )
@@ -1472,6 +1768,7 @@ class ServicoVoz:
                     )
                     if not self._esta_gravando and self._itens_em_processamento <= 1:
                         self._definir_status("error", mensagem_erro)
+                    self._ultima_duracao_audio_ms = duracao_ms
                     self._notificar_conclusao_transcricao(texto_parcial, False)
                     self._registrar_falha_operacional(mensagem_erro)
                     return
@@ -1498,6 +1795,23 @@ class ServicoVoz:
             self._erros_consecutivos = 0
             texto_bruto = resultado_stt["text"].strip()
             provedor_usado = resultado_stt.get("provider", configuracoes.provedor)
+            chave_apelido_usada = resultado_stt.get("chave_apelido")
+            if bool(getattr(configuracoes, "filtro_silencio_alucinacao_ativo", True)):
+                texto_bruto_limpo, foi_aluc = filtrar_alucinacao_whisper(
+                    texto_bruto,
+                    no_speech_prob=float(resultado_stt.get("no_speech_prob_media") or 0.0),
+                    duracao_ms=duracao_ms,
+                )
+                if foi_aluc or not texto_bruto_limpo:
+                    gerenciador_historico.marcar_vazio(
+                        id_registro,
+                        duracao_ms,
+                        caminho_audio=str(caminho_audio),
+                    )
+                    if not self._esta_gravando and self._itens_em_processamento <= 1:
+                        self._definir_status("idle", "Silêncio detectado — nada inserido")
+                    return
+                texto_bruto = texto_bruto_limpo
 
             deve_traduzir = configuracoes.traduzir_para_ingles
             nome_app_ativo = (info_app_sessao.get("name") or "").lower()
@@ -1507,6 +1821,7 @@ class ServicoVoz:
                         deve_traduzir = True
                         break
 
+            t_llm_ini = time.perf_counter()
             resultado_reescrita = await asyncio.wait_for(
                 reescritor.reescrever(
                     texto_bruto=texto_bruto,
@@ -1516,18 +1831,25 @@ class ServicoVoz:
                 ),
                 timeout=45.0,
             )
+            t_llm_ms = (time.perf_counter() - t_llm_ini) * 1000.0
+            coletor_desempenho.registrar_etapa("reescrita_llm", t_llm_ms)
             texto_final = resultado_reescrita.get("text", texto_bruto).strip()
             gramatica_aplicada = bool(resultado_reescrita.get("grammar_fixed", False))
             self._ultimo_texto_transcrito = texto_final
 
+            t_campo_ini = time.perf_counter()
             inserido = False
-            possui_foco_estrito, _nome_app, _elemento_focado = encontrar_editavel_focado()
+            possui_foco_estrito, _nome_app, elemento_focado = encontrar_editavel_focado()
             foco_confirmado = bool(possui_foco_estrito)
 
             if possui_foco_estrito:
+                coletor_desempenho.registrar_etapa("cacar_campo", (time.perf_counter() - t_campo_ini) * 1000.0)
+                t_colar_ini = time.perf_counter()
+                self._disparar_animacao_colagem_cursor(elemento_focado)
                 inserido = inseridor.inserir_texto(
                     texto_final, metodo=configuracoes.metodo_insercao
                 )
+                coletor_desempenho.registrar_etapa("colar", (time.perf_counter() - t_colar_ini) * 1000.0)
             elif configuracoes.cacar_input_automatico:
                 campo_alvo = cacar_input_visivel(
                     profundidade_maxima=configuracoes.profundidade_busca_ax
@@ -1539,14 +1861,38 @@ class ServicoVoz:
                     )
                     if focou_ok:
                         foco_confirmado = True
-                        time.sleep(0.08)
-                inserido = inseridor.inserir_texto(
-                    texto_final, metodo=configuracoes.metodo_insercao
-                )
+                        time.sleep(0.06)
+                coletor_desempenho.registrar_etapa("cacar_campo", (time.perf_counter() - t_campo_ini) * 1000.0)
+                if foco_confirmado or campo_alvo is not None:
+                    t_colar_ini = time.perf_counter()
+                    self._disparar_animacao_colagem_cursor(campo_alvo)
+                    inserido = inseridor.inserir_texto(
+                        texto_final, metodo=configuracoes.metodo_insercao
+                    )
+                    coletor_desempenho.registrar_etapa("colar", (time.perf_counter() - t_colar_ini) * 1000.0)
+                else:
+                    inserido = False
             else:
+                coletor_desempenho.registrar_etapa("cacar_campo", (time.perf_counter() - t_campo_ini) * 1000.0)
+                t_colar_ini = time.perf_counter()
+                self._disparar_animacao_colagem_cursor(None)
                 inserido = inseridor.inserir_texto(
                     texto_final, metodo=configuracoes.metodo_insercao
                 )
+                coletor_desempenho.registrar_etapa("colar", (time.perf_counter() - t_colar_ini) * 1000.0)
+
+            t_total_ms = (time.perf_counter() - t_fluxo_ini) * 1000.0
+            coletor_desempenho.registrar_etapa("fluxo_total", t_total_ms)
+            coletor_desempenho.registrar_sessao(
+                {
+                    "id_registro": id_registro,
+                    "provedor": provedor_usado,
+                    "duracao_audio_ms": duracao_ms,
+                    "upload_stt_ms": round(t_stt_ms, 1),
+                    "reescrita_llm_ms": round(t_llm_ms, 1),
+                    "fluxo_total_ms": round(t_total_ms, 1),
+                }
+            )
 
             if not inserido:
                 if bool(getattr(configuracoes, "alerta_modal_sem_foco", False)):
@@ -1579,7 +1925,7 @@ class ServicoVoz:
                     self._definir_status("idle", "Concluído e enviado")
                 self._emitir_toast(
                     "Texto inserido",
-                    f"Motor: {_rotular_provedor(provedor_usado)}",
+                    f"Motor: {_rotular_provedor(provedor_usado, chave_apelido_usada)}",
                     tipo="sucesso",
                     duracao_segundos=2.6,
                     chave_grupo=f"concluido_{id_registro}",
@@ -1598,7 +1944,7 @@ class ServicoVoz:
                     motivo="Texto transcrito e copiado — inserção automática no cursor não confirmada",
                     arquivos_fatias=lista_fatias or None,
                 )
-                duracao_rec = int(getattr(configuracoes, "duracao_bolha_recuperacao_segundos", 60) or 60)
+                duracao_rec = calcular_duracao_recuperacao_segundos(duracao_ms, configuracoes)
                 if not self._esta_gravando and self._itens_em_processamento <= 1:
                     self._definir_status("idle", "Copiado — clique no campo e dê Cmd+V")
                 self._emitir_toast(
@@ -1609,6 +1955,7 @@ class ServicoVoz:
                     chave_grupo=f"concluido_{id_registro}",
                 )
 
+            self._ultima_duracao_audio_ms = duracao_ms
             self._notificar_conclusao_transcricao(
                 texto_final, bool(foco_confirmado and inserido)
             )
@@ -1648,12 +1995,38 @@ class ServicoVoz:
         configuracoes,
     ) -> None:
         """Consolida o resultado de uma sessão transcrita progressivamente durante a gravação."""
-        await asyncio.to_thread(sessao.aguardar_conclusao, 180.0)
+        concluiu = await asyncio.to_thread(sessao.aguardar_conclusao, 180.0)
+        if not concluiu:
+            sessao.cancelar()
+            await asyncio.to_thread(sessao.aguardar_conclusao, 2.0)
         self._ocultar_toast(f"transcrevendo_{id_registro}")
         self._ocultar_toast("transcrevendo")
         for chave_emitida in list(sessao._chaves_toasts_emitidos):
             if chave_emitida == "transcrevendo":
                 self._ocultar_toast(chave_emitida)
+
+        # Se sobrou cauda retida na costura final, reescreve (se aplicável) e consolida em texto_final
+        cauda_residual = sessao.cauda_costura_pendente.strip()
+        sessao.cauda_costura_pendente = ""
+        if cauda_residual:
+            if sessao.reescrever_por_fatia:
+                res_cauda = await reescritor.reescrever(
+                    texto_bruto=cauda_residual,
+                    tom=sessao.tom,
+                    correcao_gramatical=sessao.correcao_gramatical,
+                    traduzir_para_ingles=sessao.deve_traduzir,
+                    tempo_limite_segundos=12.0,
+                )
+                cauda_final = (res_cauda.get("text") or cauda_residual).strip()
+            else:
+                cauda_final = cauda_residual
+            if cauda_final:
+                sessao.trechos_pendentes_insercao.append(cauda_final)
+                sessao.texto_final_acumulado = (
+                    f"{sessao.texto_final_acumulado} {cauda_final}".strip()
+                    if sessao.texto_final_acumulado
+                    else cauda_final
+                )
 
         texto_bruto = sessao.texto_bruto_acumulado.strip()
         texto_final = (sessao.texto_final_acumulado or texto_bruto).strip()
@@ -1662,6 +2035,15 @@ class ServicoVoz:
         if not texto_final:
             for chave_emitida in list(sessao._chaves_toasts_emitidos):
                 self._ocultar_toast(chave_emitida)
+            if not sessao.erros_fatias and sessao.fatias_silenciosas > 0:
+                gerenciador_historico.marcar_vazio(
+                    id_registro,
+                    duracao_ms,
+                    caminho_audio=str(caminho_audio),
+                )
+                if not self._esta_gravando and self._itens_em_processamento <= 1:
+                    self._definir_status("idle", "Silêncio detectado — nada inserido")
+                return
             motivo = redigir_segredos(
                 " | ".join(sessao.erros_fatias)
                 if sessao.erros_fatias
@@ -1718,7 +2100,10 @@ class ServicoVoz:
         elif sessao.trechos_pendentes_insercao:
             trecho_pendente = " ".join(sessao.trechos_pendentes_insercao).strip()
             ok_pend, foco_pend = self._inserir_trecho_no_campo(
-                trecho_pendente, configuracoes, exigir_foco_confirmado=True
+                trecho_pendente,
+                configuracoes,
+                exigir_foco_confirmado=True,
+                forcar_espaco_inicial=sessao.inseriu_alguma_parte,
             )
             if ok_pend:
                 sessao.trechos_pendentes_insercao.clear()
@@ -1786,6 +2171,7 @@ class ServicoVoz:
             if not self._esta_gravando and self._itens_em_processamento <= 1:
                 self._definir_status("idle", "Copiado — dê Cmd+V se necessário")
 
+        self._ultima_duracao_audio_ms = duracao_ms
         self._notificar_conclusao_transcricao(
             texto_final, bool(foco_confirmado and sucesso_total)
         )
@@ -1907,6 +2293,13 @@ class ServicoVoz:
             if self._escutador is not None:
                 if bool(self._escutador.is_alive()):
                     return True
+                fila_ant = getattr(self, "_fila_teclas_ativa", None)
+                if fila_ant is not None:
+                    try:
+                        fila_ant.put(None)
+                    except Exception:
+                        pass
+                    self._fila_teclas_ativa = None
                 try:
                     self._escutador.stop()
                 except Exception:
@@ -1914,12 +2307,38 @@ class ServicoVoz:
                 self._escutador = None
 
             try:
+                # Despacha eventos do CGEventTap para uma fila ordenada sem jamais bloquear o WindowServer
+                fila_teclas: queue.Queue = queue.Queue()
+
+                def _consumir_eventos_teclado() -> None:
+                    while True:
+                        ev = fila_teclas.get()
+                        if ev is None:
+                            break
+                        acao, tecla_ev = ev
+                        try:
+                            if acao == "press":
+                                self.ao_pressionar(tecla_ev)
+                            else:
+                                self.ao_soltar(tecla_ev)
+                        except Exception:
+                            pass
+                        finally:
+                            fila_teclas.task_done()
+
+                threading.Thread(
+                    target=_consumir_eventos_teclado,
+                    name="DespachoEventosTecladoThread",
+                    daemon=True,
+                ).start()
+
                 novo_escutador = keyboard.Listener(
-                    on_press=self.ao_pressionar,
-                    on_release=self.ao_soltar,
+                    on_press=lambda t: fila_teclas.put(("press", t)),
+                    on_release=lambda t: fila_teclas.put(("release", t)),
                 )
                 novo_escutador.daemon = True
                 novo_escutador.start()
+                self._fila_teclas_ativa = fila_teclas
                 self._escutador = novo_escutador
                 return bool(novo_escutador.is_alive())
             except Exception:
@@ -1929,6 +2348,13 @@ class ServicoVoz:
     def forcar_recriacao_escutador(self) -> bool:
         """Encerra o listener atual (mesmo se vivo com CGEventTap travado) e cria uma nova instância."""
         with self._trava_escuta:
+            fila_ant = getattr(self, "_fila_teclas_ativa", None)
+            if fila_ant is not None:
+                try:
+                    fila_ant.put(None)
+                except Exception:
+                    pass
+                self._fila_teclas_ativa = None
             if self._escutador is not None:
                 try:
                     self._escutador.stop()
@@ -1987,6 +2413,13 @@ class ServicoVoz:
         with self._trava_escuta:
             self._escuta_desejada = False
             self._evento_parar_supervisao.set()
+            fila_ant = getattr(self, "_fila_teclas_ativa", None)
+            if fila_ant is not None:
+                try:
+                    fila_ant.put(None)
+                except Exception:
+                    pass
+                self._fila_teclas_ativa = None
             if self._escutador is not None:
                 try:
                     self._escutador.stop()

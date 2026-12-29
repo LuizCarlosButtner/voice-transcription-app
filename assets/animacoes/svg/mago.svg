@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="hatM" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#312e81"/>
+    </linearGradient>
+  </defs>
+  <!-- Chapéu pontudo estrelado -->
+  <path d="M22 60 Q64 48 106 60 Q64 68 22 60 Z" fill="#312e81" stroke="#1e1b4b" stroke-width="2.6"/>
+  <path d="M36 56 L68 10 L92 56 Z" fill="url(#hatM)" stroke="#1e1b4b" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M40 54 Q64 47 88 54" fill="none" stroke="#facc15" stroke-width="4.5"/>
+  <circle cx="64" cy="30" r="3" fill="#fef08a"/><circle cx="74" cy="42" r="2.2" fill="#fde047"/>
+  <!-- Rosto e barba prateada -->
+  <ellipse cx="64" cy="72" rx="18" ry="14" fill="#fed7aa"/>
+  <circle cx="57" cy="70" r="2.6" fill="#0f172a"/><circle cx="71" cy="70" r="2.6" fill="#0f172a"/>
+  <path d="M44 76 Q64 118 84 76 Q74 84 64 80 Q54 84 44 76 Z" fill="#e2e8f0" stroke="#64748b" stroke-width="2.4"/>
+  <!-- Cajado mágico com cristal -->
+  <line x1="104" y1="36" x2="104" y2="114" stroke="#78350f" stroke-width="6" stroke-linecap="round"/>
+  <polygon points="104,16 115,30 104,44 93,30" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2"/>
+</svg>

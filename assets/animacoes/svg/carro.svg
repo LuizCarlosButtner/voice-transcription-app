@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="carRed" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fb7185"/><stop offset="45%" stop-color="#ef4444"/><stop offset="100%" stop-color="#991b1b"/>
+    </linearGradient>
+    <linearGradient id="glassC" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#bae6fd"/><stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="64" cy="96" rx="50" ry="7" fill="#0f172a" opacity="0.35"/>
+  <path d="M14 78 L20 60 Q28 54 42 52 L54 38 Q74 34 94 42 L106 56 Q116 60 116 74 V84 H14 Z" fill="url(#carRed)" stroke="#7f1d1d" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M48 54 L57 42 Q74 39 90 46 L98 56 Z" fill="url(#glassC)" stroke="#0c4a6e" stroke-width="2"/>
+  <rect x="16" y="64" width="9" height="7" rx="3" fill="#fef08a"/>
+  <rect x="108" y="64" width="7" height="7" rx="2" fill="#fca5a5"/>
+  <circle cx="36" cy="84" r="13" fill="#1e293b" stroke="#0f172a" stroke-width="3"/><circle cx="36" cy="84" r="5.5" fill="#cbd5e1"/>
+  <circle cx="94" cy="84" r="13" fill="#1e293b" stroke="#0f172a" stroke-width="3"/><circle cx="94" cy="84" r="5.5" fill="#cbd5e1"/>
+</svg>

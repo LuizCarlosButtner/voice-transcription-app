@@ -458,39 +458,52 @@ class ProtocoloInicializacao:
             }
 
     def _verificar_roteador_byok_e_molho(self) -> dict:
-        """Valida integridade do roteador BYOK, escada de molho e alertas de falha prolongada."""
+        """Valida integridade do roteador BYOK nos escopos `stt` e `llm`, escada e quarentena permanente."""
         try:
-            resumo = roteador_chaves_groq.obter_resumo()
+            resumo = roteador_chaves_groq.obter_resumo(escopo="stt")
+            resumo_llm = resumo.get("resumo_llm") or {}
             degraus = list(resumo.get("degraus_molho_minutos") or [])
             degraus_validos = len(degraus) >= 1 and all(int(d) >= 1 for d in degraus)
             chaves_lista = resumo.get("chaves") or []
-            # Garante que nenhuma chave expõe valor bruto no resumo
+            # Garante que nenhuma chave expõe valor bruto no resumo e que escopos STT/LLM existem
             mascaramento_ok = all(
                 "••••" in str(c.get("chave_mascarada", ""))
                 and "chave_api" not in c
+                and isinstance(c.get("escopos"), dict)
+                and "stt" in c["escopos"]
+                and "llm" in c["escopos"]
                 for c in chaves_lista
             )
+            escopos_isolados_ok = isinstance(resumo.get("resumo_stt"), dict) and isinstance(resumo_llm, dict)
             modo = resumo.get("modo_roteamento", "roteamento_byok")
             ativas = int(resumo.get("chaves_ativas", 0))
-            prontas = int(resumo.get("chaves_disponiveis", 0))
-            molho = int(resumo.get("chaves_em_molho", 0))
+            prontas_stt = int(resumo.get("chaves_disponiveis", 0))
+            molho_stt = int(resumo.get("chaves_em_molho", 0))
+            perm_stt = int(resumo.get("chaves_quarentena_permanente", 0))
+            prontas_llm = int(resumo_llm.get("chaves_disponiveis", 0))
+            molho_llm = int(resumo_llm.get("chaves_em_molho", 0))
             persistentes = int(resumo.get("chaves_falha_persistente", 0))
 
-            ok = degraus_validos and mascaramento_ok
+            ok = degraus_validos and mascaramento_ok and escopos_isolados_ok
             detalhe = (
                 f"Modo={'BYOK' if modo == 'roteamento_byok' else 'Conta Única'} | "
-                f"{prontas}/{ativas} pronta(s), {molho} em molho | "
-                f"Escada={'/'.join(str(d) + 'm' for d in degraus)}"
-                + (f" | {persistentes} alerta(s) >1d" if persistentes > 0 else "")
+                f"STT {prontas_stt}/{ativas} pronta(s) ({molho_stt} molho, {perm_stt} perm.) | "
+                f"LLM {prontas_llm}/{ativas} pronta(s) ({molho_llm} molho) | "
+                f"Escada={'/'.join(str(d) + 'm' for d in degraus)}→Perm"
+                + (f" | {persistentes} alerta(s)" if persistentes > 0 else "")
             )
             return {
                 "ok": bool(ok),
                 "modo_roteamento": modo,
                 "chaves_ativas": ativas,
-                "chaves_disponiveis": prontas,
-                "chaves_em_molho": molho,
+                "chaves_disponiveis": prontas_stt,
+                "chaves_em_molho": molho_stt,
+                "chaves_quarentena_permanente": perm_stt,
+                "llm_chaves_disponiveis": prontas_llm,
+                "llm_chaves_em_molho": molho_llm,
                 "chaves_falha_persistente": persistentes,
                 "degraus_molho_minutos": degraus,
+                "escopos_isolados_ok": escopos_isolados_ok,
                 "mascaramento_ok": mascaramento_ok,
                 "detalhe": detalhe,
             }
@@ -577,30 +590,52 @@ class ProtocoloInicializacao:
 
             caminho_cofre = roteador_chaves_groq._caminho_cofre()
             caminho_estado = roteador_chaves_groq._caminho_estado()
+            caminho_cofre_decisao = config.DIRETORIO_BASE_APP / "cofre_decisao.json"
+            caminho_notificacoes = config.DIRETORIO_BASE_APP / "notificacoes.json"
+            try:
+                from registrador_logs import obter_caminho_arquivo_log
+
+                caminho_log = obter_caminho_arquivo_log()
+            except Exception:
+                caminho_log = config.DIRETORIO_BASE_APP / "logs" / "aplicativo.log"
+
             permissao_cofre_ok = verificar_permissao_restrita(caminho_cofre)
             permissao_estado_ok = verificar_permissao_restrita(caminho_estado)
+            permissao_decisao_ok = verificar_permissao_restrita(caminho_cofre_decisao)
+            permissao_notif_ok = verificar_permissao_restrita(caminho_notificacoes)
+            permissao_log_ok = verificar_permissao_restrita(caminho_log)
+            permissao_config_ok = verificar_permissao_restrita(config.ARQUIVO_CONFIGURACOES)
+            permissao_banco_ok = verificar_permissao_restrita(config.ARQUIVO_BANCO_HISTORICO)
 
-            # Garante que settings.json não armazena nenhuma chave Groq em texto plano
+            # Garante que settings.json não armazena nenhuma chave Groq ou Gemini em texto plano
             configuracoes_sem_segredo = True
             caminho_configuracoes = config.ARQUIVO_CONFIGURACOES
             if caminho_configuracoes.exists():
                 try:
                     texto_configuracoes = caminho_configuracoes.read_text(encoding="utf-8", errors="ignore")
-                    if "gsk_" in texto_configuracoes:
+                    if "gsk_" in texto_configuracoes or "AIza" in texto_configuracoes or "AQ." in texto_configuracoes:
                         configuracoes_sem_segredo = False
                 except Exception:
                     pass
 
+            todas_permissoes_ok = (
+                permissao_cofre_ok
+                and permissao_estado_ok
+                and permissao_decisao_ok
+                and permissao_notif_ok
+                and permissao_log_ok
+                and permissao_config_ok
+                and permissao_banco_ok
+            )
             ok_seg = (
                 vinculo_local_ok
                 and porta_valida_ok
-                and permissao_cofre_ok
-                and permissao_estado_ok
+                and todas_permissoes_ok
                 and configuracoes_sem_segredo
             )
             detalhe = (
                 f"Host={host_atual}:{cfg.porta} ({'Loopback OK' if (vinculo_local_ok and porta_valida_ok) else 'Inválido!'}) | "
-                f"Cofre0600={'OK' if (permissao_cofre_ok and permissao_estado_ok) else 'Permissivo'} | "
+                f"Cofre0600={'OK' if todas_permissoes_ok else 'Permissivo'} | "
                 f"ConfigLimpa={'OK' if configuracoes_sem_segredo else 'Chave detectada!'}"
             )
             return {
@@ -609,6 +644,11 @@ class ProtocoloInicializacao:
                 "porta_valida_ok": porta_valida_ok,
                 "permissao_cofre_ok": permissao_cofre_ok,
                 "permissao_estado_ok": permissao_estado_ok,
+                "permissao_decisao_ok": permissao_decisao_ok,
+                "permissao_notif_ok": permissao_notif_ok,
+                "permissao_log_ok": permissao_log_ok,
+                "permissao_config_ok": permissao_config_ok,
+                "permissao_banco_ok": permissao_banco_ok,
                 "settings_sem_segredo": configuracoes_sem_segredo,
                 "detalhe": detalhe,
             }
@@ -618,13 +658,41 @@ class ProtocoloInicializacao:
                 "detalhe": f"Erro ao verificar segurança local: {erro}",
             }
 
+    def _verificar_guarda_costas_laya_e_decisao(self) -> dict:
+        """Verifica o consumo em repouso do `laya-worker` (:8323) e o estado do cofre de decisão."""
+        try:
+            from trabalhador_laya_local import verificar_saude_laya_repouso
+            from verificador_continuidade import obter_status_cofre_decisao
+
+            saude_laya = verificar_saude_laya_repouso(timeout_segundos=0.5)
+            status_dec = obter_status_cofre_decisao()
+            # Alerta de consumo ocioso do serviço externo :8323 vai para o sininho sem reprovar o boot do app
+            detalhe = (
+                f"Modo={status_dec.get('modo_ativo')} "
+                f"({status_dec.get('modelo_primario')}, chave={'OK' if status_dec.get('chave_configurada') else 'Ausente'}) | "
+                f"{saude_laya.get('detalhe', '')}"
+            )
+            return {
+                "ok": True,
+                "laya": saude_laya,
+                "decisao": status_dec,
+                "alerta_consumo_ocioso": bool(saude_laya.get("alerta_consumo_ocioso", False)),
+                "detalhe": detalhe,
+            }
+        except Exception as erro:
+            return {
+                "ok": True,
+                "alerta_consumo_ocioso": False,
+                "detalhe": f"Verificação auxiliar Laya/Decisão ignorada: {erro}",
+            }
+
     def executar_autoteste(
         self,
         servico_voz_ref=None,
         recarregar_audio: bool = True,
         executar_teste_gravacao: bool = True,
     ) -> dict:
-        """Executa as 10 etapas rigorosas de diagnóstico de inicialização sem propagar exceções."""
+        """Executa as etapas rigorosas de diagnóstico de inicialização sem propagar exceções."""
         inicio = time.perf_counter()
 
         etapas = {
@@ -638,6 +706,7 @@ class ProtocoloInicializacao:
             "roteador_byok_e_molho": self._verificar_roteador_byok_e_molho(),
             "pipeline_streaming_e_toasts": self._verificar_pipeline_streaming_e_toasts(),
             "seguranca_local_e_segredos": self._verificar_seguranca_local_e_segredos(),
+            "verificador_continuidade_e_laya": self._verificar_guarda_costas_laya_e_decisao(),
         }
 
         duracao_ms = max(0, int((time.perf_counter() - inicio) * 1000))
@@ -657,7 +726,7 @@ class ProtocoloInicializacao:
             falhas = [nome for nome, info in etapas.items() if not info.get("ok")]
             registrar_evento(
                 "autoteste",
-                "bateria_10_etapas",
+                "bateria_11_etapas",
                 "Bateria de inicialização executada",
                 nivel="INFO" if ok_geral else "WARNING",
                 ok=ok_geral,
@@ -706,13 +775,21 @@ class ProtocoloInicializacao:
         if not falha_reparavel:
             return relatorio
 
-        # Auto-reparo de segurança: força loopback e permissões 0600 no cofre/estado/config
+        # Auto-reparo de segurança: força loopback e permissões 0600 em cofres/estado/config/notificações/log
         try:
             cfg_atual = config.obter_configuracoes()
             if str(cfg_atual.endereco_host or "").strip().lower() not in ("127.0.0.1", "localhost", "::1"):
                 config.atualizar_configuracoes({"host": "127.0.0.1"})
             aplicar_permissao_restrita(roteador_chaves_groq._caminho_cofre())
             aplicar_permissao_restrita(roteador_chaves_groq._caminho_estado())
+            aplicar_permissao_restrita(config.DIRETORIO_BASE_APP / "cofre_decisao.json")
+            aplicar_permissao_restrita(config.DIRETORIO_BASE_APP / "notificacoes.json")
+            try:
+                from registrador_logs import obter_caminho_arquivo_log
+
+                aplicar_permissao_restrita(obter_caminho_arquivo_log())
+            except Exception:
+                pass
             aplicar_permissao_restrita(config.ARQUIVO_CONFIGURACOES)
             aplicar_permissao_restrita(config.ARQUIVO_BANCO_HISTORICO)
         except Exception:
