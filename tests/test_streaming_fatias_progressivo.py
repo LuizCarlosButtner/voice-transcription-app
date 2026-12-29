@@ -48,6 +48,7 @@ def test_streaming_fatias_insere_progressivamente_em_ordem_fifo_e_consolida(
             "progressive_rewrite_enabled": False,
             "chunk_toasts_mode": "individual",
             "native_toasts_enabled": True,
+            "phrase_continuity_mode": "corte_seco",
         }
     )
 

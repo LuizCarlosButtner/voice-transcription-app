@@ -333,36 +333,27 @@ class VerificadorContinuidadeFrase:
             if eh_google
             else {"Authorization": f"Bearer {chave_api}", "Content-Type": "application/json"}
         )
-        payload = {
+        carga_requisicao = {
             "model": modelo,
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "text": (
-                                "Trecho final de uma fatia de ditado por voz em andamento:\n"
-                                f"\"{trecho_final}\""
-                            )
-                        }
-                    ]
-                }
-            ],
-            "decisions": [
-                {
-                    "name": "frase_cortada",
-                    "decision_type": "NOUL",
-                    "description": (
-                        "Responda positivo se o trecho acima terminar abruptamente no meio de uma "
-                        "frase, ideia ou palavra incompleta que precisa esperar a próxima fatia."
+            "input": (
+                "Trecho final de uma fatia de ditado por voz em andamento:\n"
+                f"\"{trecho_final}\""
+            ),
+            "questions": {
+                "frase_cortada": {
+                    "type": "noul",
+                    "instructions": (
+                        "O trecho acima terminou abruptamente no meio de uma frase, "
+                        "ideia ou palavra incompleta que precisa esperar a próxima fatia?"
                     ),
                 }
-            ],
+            },
         }
 
         inicio = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=timeout_segundos) as cliente:
-                resp = await cliente.post(url, headers=cabecalhos, json=payload)
+                resp = await cliente.post(url, headers=cabecalhos, json=carga_requisicao)
             tempo_ms = int((time.monotonic() - inicio) * 1000)
             if resp.status_code == 200:
                 dados = resp.json()
